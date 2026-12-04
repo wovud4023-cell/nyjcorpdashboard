@@ -8,6 +8,9 @@ const INDUSTRY_DATA = {
   industries: [],
   cities: []
 };
+
+let donutChartInst = null;
+let barChartInst = null;
 let indCharts = { ts: null, commute: null, region: null, core: null, city: null };
 
 const catMap = {
@@ -17,11 +20,10 @@ const catMap = {
   '기업환경개선': { id: 4, sub: '기업하기 좋은 도시 남양주' }
 };
 
-let donutChartInst = null;
-let barChartInst = null;
+const nyjColors = ['#002978', '#009fe3', '#e6007e', '#ef7d00', '#00a760', '#7c3aed'];
 
-// 'sos8220'의 SHA-256 해시값 
-const TARGET_HASH = "43ca49cf349f794f591fdc429a0801a628dfc7bbf4f5cbcc03c09578136f33d1"; 
+// 'sos8220'의 SHA-256 해시값
+const TARGET_HASH = "43ca49cf349f794f591fdc429a0801a628dfc7bbf4f5cbcc03c09578136f33d1";
 
 function resizeAllCharts() {
   [donutChartInst, barChartInst, indCharts.ts, indCharts.commute, indCharts.region, indCharts.core, indCharts.city].forEach(ch => {
@@ -32,16 +34,15 @@ function resizeAllCharts() {
 function toggleSidebar() {
   const sidebar = document.getElementById('sidebar');
   const overlay = document.getElementById('overlay');
+  if (!sidebar || !overlay) return;
   if (window.innerWidth <= 768) {
-    sidebar.classList.remove('-ml-80');
-    sidebar.classList.toggle('-translate-x-full');
-    overlay.classList.toggle('hidden');
+    sidebar.classList.remove('desktop-collapsed');
+    sidebar.classList.toggle('open');
+    overlay.classList.toggle('show');
   } else {
-    // Desktop: collapse to the left by applying negative margin
-    sidebar.classList.remove('-translate-x-full');
-    overlay.classList.add('hidden');
-    sidebar.classList.toggle('-ml-80');
-    // Wait for 300ms CSS transition to complete, then smoothly resize charts
+    sidebar.classList.remove('open');
+    overlay.classList.remove('show');
+    sidebar.classList.toggle('desktop-collapsed');
     setTimeout(resizeAllCharts, 320);
   }
 }
@@ -54,13 +55,10 @@ window.addEventListener('resize', () => {
   const overlay = document.getElementById('overlay');
   if (sidebar && overlay) {
     if (window.innerWidth > 768) {
-      sidebar.classList.remove('-translate-x-full');
-      overlay.classList.add('hidden');
+      sidebar.classList.remove('open');
+      overlay.classList.remove('show');
     } else {
-      sidebar.classList.remove('-ml-80');
-      if (overlay.classList.contains('hidden')) {
-        sidebar.classList.add('-translate-x-full');
-      }
+      sidebar.classList.remove('desktop-collapsed');
     }
   }
 
@@ -82,186 +80,6 @@ window.addEventListener('resize', () => {
   }, 150);
 });
 
-async function fetchExcelData() {
-  try {
-    const res = await fetch('./data.xlsx?v=' + new Date().getTime());
-    if (!res.ok) throw new Error();
-    const arrayBuffer = await res.arrayBuffer();
-    const workbook = XLSX.read(arrayBuffer, { type: 'array' });
-
-    if (workbook.SheetNames.includes('사업현황')) {
-      const bizSheet = workbook.Sheets['사업현황'];
-      const bizRows = XLSX.utils.sheet_to_json(bizSheet, { header: 1 });
-      if (bizRows.length > 1) {
-        PROJECTS_DATA.length = 0;
-        bizRows.forEach((cols, idx) => {
-          if (idx === 0 || !cols[0]) return;
-          const catName = cols[0].toString().trim();
-          const catInfo = catMap[catName] || { id: 99, sub: '' };
-          const totalBudget = parseInt(cols[3]) || 0;
-          
-          let parsedPlans = [];
-          if (cols[14]) {
-              try { parsedPlans = JSON.parse(cols[14]); } 
-              catch (e) { parsedPlans = [{ title: '세부 지원내용', budget: (totalBudget > 0 ? totalBudget.toLocaleString() + '천원' : '비예산'), desc: cols[10] || '-' }]; }
-          } else {
-              parsedPlans = [{ title: '세부 지원내용', budget: (totalBudget > 0 ? totalBudget.toLocaleString() + '천원' : '비예산'), desc: cols[10] || '-' }];
-          }
-          
-          PROJECTS_DATA.push({
-            id: 'biz_' + idx,
-            catId: catInfo.id,
-            catName: catName,
-            catSub: catInfo.sub,
-            title: cols[1] || '-',
-            shortTitle: cols[2] || '-',
-            badge: totalBudget > 0 ? totalBudget.toLocaleString() + '천원' : '비예산',
-            finance: {
-              total: totalBudget,
-              city: parseInt(cols[4]) || 0,
-              prov: parseInt(cols[5]) || 0,
-              nat: parseInt(cols[6]) || 0,
-              fund: parseInt(cols[7]) || 0,
-              agency: cols[8] || '-',
-              matching: cols[9] || '-'
-            },
-            desc: cols[10] || '-',
-            plans: parsedPlans,
-            target: cols[11] || '-',
-            applyInfo: cols[12] || '-',
-            contact: cols[13] || '-',
-            docs: {
-                official: cols[15] ? cols[15].toString().trim() : '',
-                plan: cols[16] ? cols[16].toString().trim() : '',
-                status: cols[17] ? cols[17].toString().trim() : ''
-            }
-          });
-        });
-      }
-    }
-
-    if (workbook.SheetNames.includes('애로사항')) {
-      const worksheet = workbook.Sheets['애로사항'];
-      const rows = XLSX.utils.sheet_to_json(worksheet, { header: 1 });
-      GRIEVANCE_DATA.length = 0;
-      rows.forEach((cols, idx) => {
-        if (idx === 0 || !cols[0]) return;
-        GRIEVANCE_DATA.push({
-          corpName: cols[1] || cols[0] || '-',
-          location: cols[2] || '-',
-          region: cols[3] || '기타',
-          field: cols[4] || '-',
-          grievanceContent: cols[5] || '-',
-          consultContent: cols[6] || '-',
-          processContent: cols[7] || '-',
-          rawStatus: (cols[8] || '검토').toString().trim()
-        });
-      });
-    }
-    parseIndustrySheets(workbook);
-  } catch (e) {
-    console.error("데이터 로드 실패:", e);
-  }
-
-  updateDashboardStats();
-  renderSidebarMenu();
-  renderDashboardCards();
-  initCharts();
-  updateRegionSelect();
-  renderGrievanceTables(GRIEVANCE_DATA);
-  renderIndustryView();
-}
-
-function animateNumber(elementId, targetVal, isBillion) {
-    const el = document.getElementById(elementId);
-    if(!el) return;
-    let current = 0;
-    const increment = targetVal / 40; 
-    const timer = setInterval(() => {
-        current += increment;
-        if (current >= targetVal) {
-            clearInterval(timer);
-            current = targetVal;
-        }
-        if(isBillion) {
-            el.innerHTML = current.toFixed(2) + '<span class="text-xl font-extrabold ml-1">억</span>';
-        } else {
-            el.innerHTML = current.toFixed(2);
-        }
-    }, 20);
-}
-
-function updateDashboardStats() {
-  let total = 0, cityFund = 0, prov = 0;
-  let catBudgets = { 1: 0, 2: 0, 3: 0, 4: 0 };
-
-  PROJECTS_DATA.forEach(p => {
-    total += p.finance.total;
-    cityFund += (p.finance.city + p.finance.fund);
-    prov += p.finance.prov;
-    if (catBudgets[p.catId] !== undefined) catBudgets[p.catId] += p.finance.total;
-  });
-
-  const countEl = document.getElementById('banner-total-count');
-  if(countEl) countEl.innerText = `2026년 남양주시 4대 분야 ${PROJECTS_DATA.length}개 대표 시책 예산액 현황`;
-  
-  animateNumber('banner-total-budget', total / 100000, true);
-  animateNumber('banner-city-budget', cityFund / 100000, true);
-  
-  const setTxt = (id, val) => { const e = document.getElementById(id); if(e) e.innerText = val; };
-  setTxt('sidebar-total-budget', (total / 100000).toFixed(2) + '억');
-  setTxt('sidebar-cat1-budget', (catBudgets[1] / 100000).toFixed(2) + '억');
-  setTxt('sidebar-cat2-budget', (catBudgets[2] / 100000).toFixed(2) + '억');
-  setTxt('sidebar-cat3-budget', (catBudgets[3] / 100000).toFixed(2) + '억');
-  setTxt('sidebar-cat4-budget', (catBudgets[4] / 100000).toFixed(2) + '억');
-}
-
-function renderSidebarMenu() {
-  const makeNavItem = (p, badgeClass) => `
-    <div role="button" tabindex="0" class="nav-item-hover px-3 py-3 rounded-xl flex justify-between items-center cursor-pointer transition-all border-l-4 border-transparent hover:border-gray-400 gap-3 bg-white/40 mb-2 shadow-sm focus:outline-none focus:ring-2 focus:ring-nyjSkyBlue" id="nav-${p.id}" onclick="openProjectDetail('${p.id}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openProjectDetail('${p.id}');}">
-      <span class="text-sm text-gray-900 font-extrabold truncate flex-1" title="${p.title}">· ${p.shortTitle}</span>
-      <span class="text-xs font-bold px-2 py-1 rounded-lg whitespace-nowrap shadow-sm ${badgeClass}">${p.badge}</span>
-    </div>
-  `;
-
-  const setHTML = (id, html) => { const e = document.getElementById(id); if(e) e.innerHTML = html; };
-  setHTML('dynamic-nav-cat1', PROJECTS_DATA.filter(p => p.catId === 1).map(p => makeNavItem(p, 'bg-blue-100 text-blue-800 border border-blue-200')).join(''));
-  setHTML('dynamic-nav-cat2', PROJECTS_DATA.filter(p => p.catId === 2).map(p => makeNavItem(p, 'bg-purple-100 text-purple-800 border border-purple-200')).join(''));
-  setHTML('dynamic-nav-cat3', PROJECTS_DATA.filter(p => p.catId === 3).map(p => makeNavItem(p, 'bg-green-100 text-green-800 border border-green-200')).join(''));
-  setHTML('dynamic-nav-cat4', PROJECTS_DATA.filter(p => p.catId === 4).map(p => makeNavItem(p, 'bg-orange-100 text-orange-800 border border-orange-200')).join(''));
-}
-
-function renderDashboardCards() {
-  const grid = document.getElementById('searchableCardsGrid');
-  if(!grid) return;
-  grid.innerHTML = PROJECTS_DATA.map(p => {
-    let borderColor = p.catId === 2 ? 'border-t-purple-500' : p.catId === 3 ? 'border-t-green-500' : p.catId === 4 ? 'border-t-orange-500' : 'border-t-blue-600';
-    let badgeBg = p.catId === 2 ? 'bg-purple-100 text-purple-800 border border-purple-200' : p.catId === 3 ? 'bg-green-100 text-green-800 border border-green-200' : p.catId === 4 ? 'bg-orange-100 text-orange-800 border border-orange-200' : 'bg-blue-100 text-blue-800 border border-blue-200';
-
-    return `
-      <div class="glass-card rounded-2xl md:rounded-3xl p-4 md:p-7 flex flex-col justify-between group border-t-[6px] md:border-t-8 ${borderColor} searchable-card shadow-md hover:shadow-xl" data-category="${p.catName}">
-        <div>
-          <div class="flex justify-between items-start mb-5 gap-3">
-            <h3 class="text-lg md:text-xl font-extrabold text-gray-900 leading-tight group-hover:text-nyjBlue transition-colors">${p.title}</h3>
-            <span class="text-sm font-bold px-3 py-1.5 rounded-lg ${badgeBg} whitespace-nowrap shadow-sm">${p.badge}</span>
-          </div>
-          <p class="text-sm md:text-base text-gray-800 font-bold mb-5 md:mb-8 leading-relaxed line-clamp-3">${p.desc}</p>
-        </div>
-        <div>
-          <div class="text-sm text-gray-800 font-bold mb-5 bg-white/80 p-3 rounded-xl border border-gray-200 shadow-sm">
-            <span class="font-extrabold text-gray-900">수행기관:</span> ${p.finance.agency}
-          </div>
-          <button class="w-full py-3.5 bg-gradient-to-r from-blue-50 to-indigo-50 hover:from-blue-100 hover:to-indigo-100 text-nyjBlue font-extrabold rounded-2xl text-base transition-all border border-blue-200 shadow-md focus:ring-4 focus:ring-blue-100" onclick="openProjectDetail('${p.id}')">
-            상세내용 및 문서 관리 &rarr;
-          </button>
-        </div>
-      </div>
-    `;
-  }).join('');
-  const cnt = document.getElementById('searchResultCount');
-  if(cnt) cnt.innerText = `총 ${PROJECTS_DATA.length}개 사업`;
-}
-
 // SHA-256 해시 함수
 async function hashPassword(message) {
   const msgBuffer = new TextEncoder('utf-8').encode(message);
@@ -273,22 +91,16 @@ async function hashPassword(message) {
 // 전체 대시보드 비밀번호 검증
 async function verifyPassword() {
   const inputEl = document.getElementById("auth-password");
-  if (!inputEl.value.trim()) {
+  if (!inputEl || !inputEl.value.trim()) {
     alert("인증번호를 입력해 주세요.");
-    inputEl.focus();
+    if (inputEl) inputEl.focus();
     return;
   }
   const inputHash = await hashPassword(inputEl.value);
-  
+
   if (inputHash === TARGET_HASH) {
-    // 앱 전체 잠금 해제
     document.getElementById('login-screen').classList.add('hidden');
-    
-    const appContainer = document.getElementById('app-container');
-    appContainer.classList.remove('hidden');
-    appContainer.classList.add('flex');
-    
-    // 데이터 로딩 시작
+    document.getElementById('app-container').classList.remove('hidden');
     fetchExcelData();
   } else {
     alert("인증번호가 일치하지 않습니다.");
@@ -297,431 +109,153 @@ async function verifyPassword() {
   }
 }
 
-function switchView(viewId) {
-  document.querySelectorAll('.view-panel').forEach(el => {
-      el.classList.add('hidden');
-      el.classList.remove('active');
-  });
-  
-  ['nav-dashboard', 'nav-industry', 'nav-grievance'].forEach(id => {
-      const el = document.getElementById(id);
-      if (el) {
-          el.classList.remove('nav-item-active');
-          if (id === 'nav-' + viewId) el.classList.add('nav-item-active');
-      }
-  });
-
-  const target = document.getElementById(`view-${viewId}`);
-  if (target) {
-      target.classList.remove('hidden');
-      target.classList.add('active');
+// ==========================================================================
+// 엑셀 파싱 (사업현황 + 애로사항 2026v6/원문정리 호환 + 산업통계 5종)
+// ==========================================================================
+function inferRegionFromLocation(loc, corp = '') {
+  const s = `${loc || ''} ${corp || ''}`;
+  const rules = [
+    ['화도', ['화도', '녹촌', '차산', '월산', '가곡', '창현', '묵현', '마석', '답내', '금남', '구암']],
+    ['진접', ['진접', '부마로', '팔야', '진벌', '내각', '금곡전기', '장현', '연평', '부평']],
+    ['진건', ['진건', '용정', '송능', '배양리', '사능', '신월', '진관']],
+    ['오남', ['오남', '양지리', '팔현']],
+    ['다산', ['다산', '도농', '지금', '빙그레 제1공장', '빙그레 제2공장']],
+    ['와부', ['와부', '덕소', '도곡', '율석', '월문', '팔당']],
+    ['별내', ['별내', '청학', '용암', '광전', '화접']],
+    ['퇴계원', ['퇴계원']],
+    ['수동', ['수동', '입석', '지둔', '운수', '송천']],
+    ['조안', ['조안', '능내', '진중', '송촌', '삼봉']],
+    ['평내', ['평내']],
+    ['호평', ['호평']],
+    ['금곡', ['금곡동']],
+    ['양정', ['양정', '일패', '이패', '삼패']]
+  ];
+  for (const [reg, kws] of rules) {
+    if (kws.some(kw => s.includes(kw))) return reg;
   }
-
-  const meta = {
-    'dashboard': { title: '2026 기업 지원시책 대시보드', desc: '기술지원·자금지원·판로개척·기업환경개선 종합 현황 분석' },
-    'grievance': { title: '기업애로사항 접수·관리', desc: '관내 기업체 현장 애로사항 목록 및 통계를 조회합니다.' },
-    'industry': { title: '남양주시 산업 구조·기업 현황', desc: '기업·고용 41개월 및 공장등록 6개 반기 데이터 기반 종합 분석' },
-    'project-detail': { title: '사업 상세정보', desc: '해당 시책의 세부 추진계획 및 관련 문서를 관리합니다.' }
-  };
-
-  if (meta[viewId]) {
-    const titleEl = document.getElementById('view-title');
-    const descEl = document.getElementById('view-desc');
-    if(titleEl) titleEl.innerText = meta[viewId].title;
-    if(descEl) descEl.innerText = meta[viewId].desc;
-  }
-  
-  if (viewId === 'industry') {
-    renderIndustryView();
-  }
-  if (window.innerWidth <= 768) {
-    const sidebar = document.getElementById('sidebar');
-    const overlay = document.getElementById('overlay');
-    if (sidebar && !sidebar.classList.contains('-translate-x-full')) {
-      sidebar.classList.add('-translate-x-full');
-      if (overlay) overlay.classList.add('hidden');
-    }
-  }
+  return '기타';
 }
 
-function openProjectDetail(bizId) {
-  const proj = PROJECTS_DATA.find(p => p.id === bizId);
-  if (!proj) return;
-
-  switchView('project-detail');
-
-  const setTxt = (id, val) => { const e = document.getElementById(id); if(e) e.innerText = val; };
-  setTxt('view-title', proj.title);
-  setTxt('view-desc', `${proj.catName} - ${proj.catSub} | ${proj.desc}`);
-  setTxt('detail-proj-desc', proj.desc);
-  setTxt('detail-proj-agency', proj.finance.agency);
-
-  const fmt = v => v === 0 ? '-' : v.toLocaleString() + '천원';
-  setTxt('fin-total', fmt(proj.finance.total));
-  
-  const finCity = document.getElementById('fin-city');
-  if(finCity) finCity.innerHTML = proj.finance.fund > 0 ? `${fmt(proj.finance.city)} <br><span class="text-sm text-orange-600 font-extrabold mt-1 inline-block">(기금: ${fmt(proj.finance.fund)})</span>` : fmt(proj.finance.city);
-  
-  setTxt('fin-prov', fmt(proj.finance.prov));
-  setTxt('fin-nat', fmt(proj.finance.nat));
-  setTxt('fin-matching', proj.finance.matching);
-  setTxt('fin-exec', proj.finance.agency);
-
-  const planEl = document.getElementById('detail-tab-plan');
-  if(planEl) {
-      planEl.innerHTML = proj.plans.map(pl => `
-        <div class="bg-white p-6 rounded-3xl border border-gray-200 shadow-md">
-          <div class="flex justify-between items-start mb-4 gap-3">
-            <span class="font-extrabold text-nyjBlue text-base">${pl.title}</span>
-            <span class="text-sm font-bold bg-green-100 text-green-800 border border-green-200 px-3 py-1.5 rounded-lg whitespace-nowrap">${pl.budget}</span>
-          </div>
-          <div class="text-sm md:text-base text-gray-800 font-bold leading-relaxed whitespace-pre-wrap">${pl.desc}</div>
-        </div>
-      `).join('');
-  }
-
-  const histEl = document.getElementById('detail-history-custom');
-  if(histEl) {
-      histEl.innerHTML = `
-        <h4 class="text-base font-extrabold text-nyjBlue mb-4 border-l-[5px] border-nyjSkyBlue pl-3">신청방법 및 문의처 세부안내</h4>
-        <div class="space-y-3 text-base text-gray-800 font-bold bg-gray-50 p-5 rounded-2xl border border-gray-100">
-            <p><b class="text-gray-900">지원 대상:</b> ${proj.target}</p>
-            <p><b class="text-gray-900">신청 방법:</b> ${proj.applyInfo}</p>
-            <p><b class="text-gray-900">문의 부서:</b> ${proj.contact}</p>
-        </div>
-      `;
-  }
-
-  renderAttachmentRows(proj);
-  switchDetailTab('plan');
+function normalizeGrievanceCategory(raw) {
+  const c = (raw || '').toString().trim();
+  if (c.startsWith('1.') || c.includes('기업인회') || c.includes('경제단체')) return '1. 기업인회 및 경제단체';
+  if (c.startsWith('3.') || c.includes('왕숙') || c.includes('첨단산단') || c.includes('입주')) return '3. 왕숙 도시첨단산단 입주';
+  return '2. 개별 기업';
 }
 
-function switchDetailTab(type) {
-  const isPlan = (type === 'plan');
-  
-  const btnPlan = document.getElementById('tab-btn-plan');
-  const btnHist = document.getElementById('tab-btn-history');
-  
-  if(!btnPlan || !btnHist) return;
-
-  if(isPlan) {
-      btnPlan.className = "flex-1 py-5 text-base md:text-lg font-extrabold text-nyjBlue border-b-4 border-nyjBlue bg-white transition-colors";
-      btnHist.className = "flex-1 py-5 text-base md:text-lg font-extrabold text-gray-500 border-b-4 border-transparent hover:bg-gray-50 transition-colors";
-      document.getElementById('detail-tab-plan').classList.remove('hidden');
-      document.getElementById('detail-tab-history').classList.add('hidden');
-  } else {
-      btnHist.className = "flex-1 py-5 text-base md:text-lg font-extrabold text-nyjBlue border-b-4 border-nyjBlue bg-white transition-colors";
-      btnPlan.className = "flex-1 py-5 text-base md:text-lg font-extrabold text-gray-500 border-b-4 border-transparent hover:bg-gray-50 transition-colors";
-      document.getElementById('detail-tab-history').classList.remove('hidden');
-      document.getElementById('detail-tab-plan').classList.add('hidden');
-  }
+function normalizeGrievanceStatus(raw) {
+  const st = (raw || '검토').toString().trim().replace(/\s+/g, ' ');
+  if (st.includes('장기')) return '장기검토';
+  if (st.includes('진행')) return '진행 중';
+  if (st.includes('대기')) return '대기';
+  if (st.includes('불가')) return '불가';
+  if (st.includes('검토')) return '검토';
+  return st || '검토';
 }
 
-const FILE_CATS = [
-  { key: 'official', name: '사업관련 공문', badge: 'bg-blue-100 text-blue-800 border-blue-200' },
-  { key: 'plan', name: '추진계획/계획서', badge: 'bg-green-100 text-green-800 border-green-200' },
-  { key: 'status', name: '추진현황/정산서', badge: 'bg-orange-100 text-orange-800 border-orange-200' }
-];
+function parseGrievanceWorkbook(workbook) {
+  const parsed = [];
 
-function renderAttachmentRows(proj) {
-  const cont = document.getElementById('detail-attachments-container');
-  if(!cont) return;
-  cont.innerHTML = FILE_CATS.map(cat => {
-    const filename = proj.docs[cat.key];
-    const isRegistered = Boolean(filename && filename.length > 0);
-    const safeFilename = encodeURIComponent(filename);
+  // 1순위: '서식별_원문정리' 시트 (2026v6 원본 파일 직접 업로드 시)
+  if (workbook.SheetNames.includes('서식별_원문정리')) {
+    const rows = XLSX.utils.sheet_to_json(workbook.Sheets['서식별_원문정리'], { header: 1, defval: '' });
+    let sectionIdx = 0;
+    let currentCat = '1. 기업인회 및 경제단체';
 
-    return `
-      <div class="flex flex-col md:flex-row justify-between items-start md:items-center p-5 bg-white rounded-2xl border border-gray-200 shadow-sm gap-5 hover:shadow-md transition-shadow">
-        <div>
-          <div class="flex items-center gap-3 mb-2">
-            <span class="text-xs font-extrabold border px-3 py-1 rounded-lg shadow-sm ${cat.badge}">${cat.name}</span>
-            <span class="text-base font-extrabold text-gray-900">문서 연동 상태</span>
-          </div>
-          <div class="text-sm font-bold text-gray-800">
-            ${isRegistered 
-              ? `<span class="text-green-700 font-black mr-2 bg-green-50 px-2 py-1 rounded-md border border-green-100">✓ 등록됨</span> <span class="text-gray-700">${filename}</span>` 
-              : `<span class="text-gray-500 italic bg-gray-50 px-2 py-1 rounded-md">미등록 (data.xlsx에 파일명 입력 필요)</span>`}
-          </div>
-        </div>
-        <button class="w-full md:w-auto px-6 py-3.5 text-sm font-extrabold rounded-xl transition-colors flex items-center justify-center gap-2 shadow-sm ${isRegistered ? 'bg-nyjBlue text-white hover:bg-blue-800 focus:ring-4 focus:ring-blue-200' : 'bg-gray-200 text-gray-400 cursor-not-allowed border border-gray-300'}" ${isRegistered ? `onclick="window.open('./${safeFilename}', '_blank')"` : 'disabled'}>
-          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
-          ${isRegistered ? '서버에서 다운로드' : '다운로드 불가'}
-        </button>
-      </div>
-    `;
-  }).join('');
-}
+    rows.forEach((cols) => {
+      const bVal = (cols[1] || '').toString().trim();
+      const cVal = (cols[2] || '').toString().trim();
+      const dVal = (cols[3] || '').toString().trim();
+      const eVal = (cols[4] || '').toString().trim();
+      const fVal = (cols[5] || '').toString().trim();
 
-function filterDashboard() {
-  const q = document.getElementById('dashboardSearch').value.toLowerCase().trim();
-  const cat = document.getElementById('categoryFilter').value;
-  let count = 0;
-  document.querySelectorAll('.searchable-card').forEach((card, idx) => {
-    const item = PROJECTS_DATA[idx];
-    const match = (!q || card.innerText.toLowerCase().includes(q)) && (cat === 'all' || item.catName === cat);
-    card.style.display = match ? 'flex' : 'none';
-    if (match) count++;
-  });
-  const cntEl = document.getElementById('searchResultCount');
-  if(cntEl) cntEl.innerText = `총 ${count}개 검색됨`;
-}
-
-function syncSidebarSearch(val) {
-  const dashInput = document.getElementById('dashboardSearch');
-  if (dashInput) dashInput.value = val;
-  filterDashboard();
-
-  const q = val.toLowerCase().trim();
-  PROJECTS_DATA.forEach(p => {
-    const navEl = document.getElementById('nav-' + p.id);
-    if (!navEl) return;
-    const text = (p.title + ' ' + p.shortTitle + ' ' + p.desc + ' ' + p.catName).toLowerCase();
-    navEl.style.display = (!q || text.includes(q)) ? 'flex' : 'none';
-  });
-}
-
-function updateRegionSelect() {
-  const select = document.getElementById('regionFilter');
-  if(!select) return;
-  const regions = [...new Set(GRIEVANCE_DATA.map(item => item.region || '기타'))].sort();
-  select.innerHTML = '<option value="all">📍 전체 지역 검색</option>' + regions.map(r => `<option value="${r}">${r}</option>`).join('');
-}
-
-function renderGrievanceTables(dataList) {
-  const tbody = document.getElementById('grievance-tbody');
-  const summaryBox = document.getElementById('grievance-summary-content');
-  const regionBox = document.getElementById('region-summary-content');
-  const select = document.getElementById('regionFilter');
-  const selectedRegion = select ? select.value : 'all';
-  
-  if(!tbody || !summaryBox || !regionBox) return;
-  
-  tbody.innerHTML = '';
-
-  if (!dataList || dataList.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="9" class="text-center p-10 text-gray-500 font-extrabold text-lg bg-white">데이터가 없습니다.</td></tr>`;
-    return;
-  }
-
-  let statusCounts = { '대기': 0, '진행 중': 0, '검토': 0, '장기 검토': 0, '불가': 0, '완료': 0 };
-  let regionCounts = {};
-
-  dataList.forEach(item => {
-    let stKey = item.rawStatus.includes('장기') ? '장기 검토' : item.rawStatus;
-    if (statusCounts[stKey] !== undefined) statusCounts[stKey]++;
-    let regKey = item.region || '기타';
-    regionCounts[regKey] = (regionCounts[regKey] || 0) + 1;
-  });
-
-  regionBox.innerHTML = Object.entries(regionCounts).map(([reg, count]) => `
-    <div class="bg-white border-2 border-gray-100 p-4 rounded-2xl text-center shadow-sm hover:border-nyjGreen transition-colors">
-      <div class="text-sm font-extrabold text-gray-600 mb-2">${reg}</div>
-      <div class="text-2xl font-black text-nyjGreen">${count}건</div>
-    </div>
-  `).join('');
-
-  summaryBox.innerHTML = Object.entries(statusCounts).map(([status, count]) => `
-    <div class="bg-white border-2 border-gray-100 p-4 rounded-2xl text-center shadow-sm hover:border-nyjBlue transition-colors">
-      <div class="text-sm font-extrabold text-gray-600 mb-2">${status}</div>
-      <div class="text-2xl font-black text-nyjBlue">${count}건</div>
-    </div>
-  `).join('');
-
-  let filteredData = dataList.filter(item => selectedRegion === 'all' || item.region === selectedRegion);
-
-  filteredData.forEach((item, idx) => {
-    let badgeStyle = 'bg-yellow-100 text-yellow-800 border-yellow-300';
-    if (item.rawStatus.includes('진행 중')) badgeStyle = 'bg-green-100 text-green-800 border-green-300';
-    else if (item.rawStatus.includes('불가')) badgeStyle = 'bg-red-100 text-red-800 border-red-300';
-    else if (item.rawStatus.includes('완료')) badgeStyle = 'bg-blue-100 text-blue-800 border-blue-300';
-
-    tbody.innerHTML += `
-      <tr class="hover:bg-blue-50/50 transition-colors bg-white group">
-        <td class="p-4 text-center font-extrabold text-gray-500">${idx + 1}</td>
-        <td class="p-4 font-black text-gray-900">${item.corpName}</td>
-        <td class="p-4 font-bold text-gray-700">${item.location}</td>
-        <td class="p-4"><span class="text-xs px-2.5 py-1.5 bg-gray-200 border border-gray-300 rounded-lg font-extrabold text-gray-800 whitespace-nowrap shadow-sm">${item.region}</span></td>
-        <td class="p-4 font-bold text-gray-700 whitespace-nowrap">${item.field}</td>
-        <td class="p-4 font-bold text-gray-800 leading-loose">${item.grievanceContent}</td>
-        <td class="p-4 font-bold text-gray-800 leading-loose border-l-2 border-gray-100">
-            <div class="bg-blue-50/50 p-2 rounded-lg mb-2 border border-blue-100"><span class="font-black text-nyjSkyBlue mr-2">상담:</span>${item.consultContent}</div>
-            <div class="bg-indigo-50/50 p-2 rounded-lg border border-indigo-100"><span class="font-black text-nyjBlue mr-2">처리:</span>${item.processContent}</div>
-        </td>
-        <td class="p-4 text-center"><span class="text-sm font-extrabold px-3 py-1.5 rounded-xl border-2 whitespace-nowrap shadow-sm ${badgeStyle}">${item.rawStatus}</span></td>
-      </tr>
-    `;
-  });
-  const gCount = document.getElementById('grievance-count');
-  if(gCount) gCount.innerText = `현재 표시: ${filteredData.length}건`;
-}
-
-function filterGrievanceTable() { renderGrievanceTables(GRIEVANCE_DATA); }
-
-function handleExcelUpload(event) {
-  const file = event.target.files[0];
-  if (!file) return;
-
-  const fileName = file.name.toLowerCase();
-  if (!fileName.endsWith('.xlsx') && !fileName.endsWith('.xls') && !fileName.endsWith('.csv')) {
-    alert('지원하지 않는 파일 형식입니다.\n엑셀(.xlsx, .xls) 또는 CSV(.csv) 파일로 다시 시도해 주세요.');
-    event.target.value = '';
-    return;
-  }
-
-  const reader = new FileReader();
-  reader.onload = function(e) {
-    try {
-      const workbook = XLSX.read(new Uint8Array(e.target.result), { type: 'array' });
-      if (!workbook.SheetNames || workbook.SheetNames.length === 0) {
-        alert('파일에 읽을 수 있는 시트가 없습니다.\n데이터가 입력된 엑셀 파일인지 확인 후 다시 시도해 주세요.');
+      if (bVal === '단체명' || bVal === '기업명') {
+        sectionIdx += 1;
+        if (sectionIdx === 1) currentCat = '1. 기업인회 및 경제단체';
+        else if (sectionIdx === 2) currentCat = '2. 개별 기업';
+        else if (sectionIdx === 3) currentCat = '3. 왕숙 도시첨단산단 입주';
         return;
       }
 
-      const hasGrievance = workbook.SheetNames.includes('애로사항');
-      const hasIndustry = workbook.SheetNames.some(s => s.startsWith('산업_'));
-      if (!hasGrievance && !hasIndustry) {
-        alert('인식 가능한 시트(애로사항 또는 산업_요약KPI 등)를 찾지 못했습니다.\n기존 data.xlsx 양식의 시트명을 유지해 업로드해 주세요.');
-        return;
-      }
+      if (!bVal || bVal.startsWith('□') || bVal.startsWith('※')) return;
 
-      if (hasGrievance) {
-        GRIEVANCE_DATA.length = 0;
-        XLSX.utils.sheet_to_json(workbook.Sheets['애로사항'], { header: 1 }).forEach((cols, idx) => {
-          if (idx === 0 || !cols[0]) return;
-          GRIEVANCE_DATA.push({
-            corpName: cols[1] || cols[0] || '-',
-            location: cols[2] || '-',
-            region: cols[3] || '기타',
-            field: cols[4] || '-',
-            grievanceContent: cols[5] || '-',
-            consultContent: cols[6] || '-',
-            processContent: cols[7] || '-',
-            rawStatus: (cols[8] || '검토').toString().trim()
+      parsed.push({
+        category: currentCat,
+        corpName: bVal,
+        location: cVal || '-',
+        region: inferRegionFromLocation(cVal, bVal),
+        grievanceContent: dVal || '-',
+        processContent: eVal || '-',
+        rawStatus: normalizeGrievanceStatus(fVal)
+      });
+    });
+    if (parsed.length > 0) return parsed;
+  }
+
+  // 2순위: '애로사항' 시트 (통합 data.xlsx 표준 시트 - 2026v6 8컬럼 및 구버전 9컬럼 자동 판별)
+  if (workbook.SheetNames.includes('애로사항')) {
+    const rows = XLSX.utils.sheet_to_json(workbook.Sheets['애로사항'], { header: 1, defval: '' });
+    if (rows.length > 1) {
+      const header0 = (rows[0][0] || '').toString().trim();
+      const isV6Format = header0 === '구분';
+      rows.forEach((cols, idx) => {
+        if (idx === 0) return;
+        if (isV6Format) {
+          const corpVal = (cols[2] || '').toString().trim();
+          if (!corpVal) return;
+          const locVal = (cols[3] || '-').toString().trim();
+          const regVal = (cols[4] || '').toString().trim() || inferRegionFromLocation(locVal, corpVal);
+          parsed.push({
+            category: normalizeGrievanceCategory(cols[0]),
+            corpName: corpVal,
+            location: locVal,
+            region: regVal,
+            grievanceContent: (cols[5] || '-').toString().trim(),
+            processContent: (cols[6] || '-').toString().trim(),
+            rawStatus: normalizeGrievanceStatus(cols[7])
           });
-        });
-      }
-      parseIndustrySheets(workbook);
-      updateRegionSelect();
-      renderGrievanceTables(GRIEVANCE_DATA);
-      renderIndustryView();
-      alert('업로드된 엑셀 파일로 현황판이 성공적으로 갱신되었습니다.');
-    } catch (err) {
-      alert('엑셀 파일을 읽는 중 오류가 발생했습니다.\n파일이 손상되었거나 암호가 설정되어 있지 않은지 확인한 뒤 .xlsx 형식으로 다시 저장해 시도해 주세요.');
+        } else {
+          if (!cols[0] && !cols[1]) return;
+          const corpVal = (cols[1] || cols[0] || '-').toString().trim();
+          const locVal = (cols[2] || '-').toString().trim();
+          const regVal = (cols[3] || '').toString().trim() || inferRegionFromLocation(locVal, corpVal);
+          parsed.push({
+            category: normalizeGrievanceCategory(cols[4]),
+            corpName: corpVal,
+            location: locVal,
+            region: regVal,
+            grievanceContent: (cols[5] || '-').toString().trim(),
+            processContent: (cols[7] || cols[6] || '-').toString().trim(),
+            rawStatus: normalizeGrievanceStatus(cols[8])
+          });
+        }
+      });
     }
-  };
-  reader.readAsArrayBuffer(file);
-  event.target.value = '';
-}
-
-function clearGrievanceData() {
-  fetchExcelData();
-  alert('깃허브(서버) 원본 데이터로 복원되었습니다.');
-}
-
-function initCharts() {
-  if (donutChartInst) donutChartInst.destroy();
-  if (barChartInst) barChartInst.destroy();
-
-  let catBudgets = { 1: 0, 2: 0, 3: 0, 4: 0 };
-  let catCity = { 1: 0, 2: 0, 3: 0, 4: 0 };
-  let catProv = { 1: 0, 2: 0, 3: 0, 4: 0 };
-  let catNatFund = { 1: 0, 2: 0, 3: 0, 4: 0 };
-
-  PROJECTS_DATA.forEach(p => {
-    catBudgets[p.catId] += p.finance.total;
-    catCity[p.catId] += p.finance.city;
-    catProv[p.catId] += p.finance.prov;
-    catNatFund[p.catId] += (p.finance.nat + p.finance.fund);
-  });
-
-  const totalOverall = Object.values(catBudgets).reduce((a, b) => a + b, 0);
-  const chartDesc = document.getElementById('chart-donut-desc');
-  if(chartDesc) chartDesc.innerText = `총 ${(totalOverall / 100000).toFixed(2)}억원`;
-
-  Chart.defaults.font.family = "'Pretendard', sans-serif";
-  Chart.defaults.color = "#334155"; // 더욱 진한 차트 텍스트
-
-  const donutCtx = document.getElementById('categoryDonutChart');
-  if(donutCtx) {
-      donutChartInst = new Chart(donutCtx.getContext('2d'), {
-        type: 'doughnut',
-        data: {
-          labels: ['1. 기술지원', '2. 자금지원', '3. 판로개척', '4. 기업환경개선'],
-          datasets: [{
-            data: [catBudgets[1], catBudgets[2], catBudgets[3], catBudgets[4]],
-            backgroundColor: ['#002978', '#009fe3', '#00a760', '#ef7d00'],
-            borderWidth: 4,
-            borderColor: '#ffffff',
-            hoverOffset: 12
-          }]
-        },
-        options: {
-          responsive: true,
-          maintainAspectRatio: false,
-          plugins: {
-            legend: { position: 'bottom', labels: { boxWidth: 14, padding: 18, font: { size: 14, weight: '900' }, color: '#1e293b' } },
-            tooltip: {
-              backgroundColor: 'rgba(255,255,255,0.95)',
-              titleColor: '#0f172a',
-              bodyColor: '#0f172a',
-              borderColor: '#cbd5e1',
-              borderWidth: 2,
-              padding: 16,
-              titleFont: { size: 16, weight: 'bold' },
-              bodyFont: { size: 15, weight: 'bold' },
-              callbacks: {
-                label: function(ctx) {
-                  const val = ctx.raw;
-                  const pct = ((val / totalOverall) * 100).toFixed(1);
-                  return ` ${ctx.label}: ${(val/100000).toFixed(2)}억원 (${pct}%)`;
-                }
-              }
-            }
-          },
-          cutout: '65%'
-        }
-      });
+    if (parsed.length > 0) return parsed;
   }
 
-  const barCtx = document.getElementById('categoryBarChart');
-  if(barCtx) {
-      barChartInst = new Chart(barCtx.getContext('2d'), {
-        type: 'bar',
-        data: {
-          labels: ['기술지원', '자금지원', '판로개척', '기업환경개선'],
-          datasets: [
-            { label: '시비', data: [catCity[1] / 100000, catCity[2] / 100000, catCity[3] / 100000, catCity[4] / 100000], backgroundColor: '#002978', borderRadius: 6 },
-            { label: '도비', data: [catProv[1] / 100000, catProv[2] / 100000, catProv[3] / 100000, catProv[4] / 100000], backgroundColor: '#00a760', borderRadius: 6 },
-            { label: '국비/기금', data: [catNatFund[1] / 100000, catNatFund[2] / 100000, catNatFund[3] / 100000, catNatFund[4] / 100000], backgroundColor: '#ef7d00', borderRadius: 6 }
-          ]
-        },
-        options: {
-          responsive: true,
-          maintainAspectRatio: false,
-          scales: {
-            x: { stacked: true, grid: { display: false }, ticks: { font: { size: 14, weight: 'bold' }, color: '#1e293b' } },
-            y: { stacked: true, grid: { color: 'rgba(0,0,0,0.1)' }, ticks: { font: { size: 14, weight: 'bold' }, color: '#1e293b', callback: v => v + '억' } }
-          },
-          plugins: {
-            legend: { position: 'top', labels: { boxWidth: 14, font: { size: 14, weight: '900' }, color: '#1e293b' } },
-            tooltip: {
-                backgroundColor: 'rgba(255,255,255,0.95)',
-                titleColor: '#0f172a',
-                bodyColor: '#0f172a',
-                borderColor: '#cbd5e1',
-                borderWidth: 2,
-                padding: 16,
-                titleFont: { size: 16, weight: 'bold' },
-                bodyFont: { size: 15, weight: 'bold' }
-            }
-          }
-        }
+  // 3순위: '전체_통합관리대장' 시트
+  if (workbook.SheetNames.includes('전체_통합관리대장')) {
+    const rows = XLSX.utils.sheet_to_json(workbook.Sheets['전체_통합관리대장'], { header: 1, defval: '' });
+    rows.forEach((cols, idx) => {
+      if (idx < 4) return;
+      const corpVal = (cols[2] || '').toString().trim();
+      if (!corpVal) return;
+      const locVal = (cols[3] || '-').toString().trim();
+      parsed.push({
+        category: normalizeGrievanceCategory(cols[0]),
+        corpName: corpVal,
+        location: locVal,
+        region: inferRegionFromLocation(locVal, corpVal),
+        grievanceContent: (cols[4] || '-').toString().trim(),
+        processContent: (cols[5] || '-').toString().trim(),
+        rawStatus: normalizeGrievanceStatus(cols[6])
       });
+    });
   }
-}
-// 앱 초기화 로직 제거됨. 인증 완료 후 fetchExcelData()가 호출됩니다.
 
+  return parsed;
+}
 
 function parseIndustrySheets(workbook) {
   if (workbook.SheetNames.includes('산업_요약KPI')) {
@@ -788,19 +322,642 @@ function parseIndustrySheets(workbook) {
   }
 }
 
+async function fetchExcelData() {
+  try {
+    const res = await fetch('./data.xlsx?v=' + new Date().getTime());
+    if (!res.ok) throw new Error('data.xlsx를 불러올 수 없습니다.');
+    const arrayBuffer = await res.arrayBuffer();
+    const workbook = XLSX.read(arrayBuffer, { type: 'array' });
+
+    if (workbook.SheetNames.includes('사업현황')) {
+      const bizRows = XLSX.utils.sheet_to_json(workbook.Sheets['사업현황'], { header: 1 });
+      if (bizRows.length > 1) {
+        PROJECTS_DATA.length = 0;
+        bizRows.forEach((cols, idx) => {
+          if (idx === 0 || !cols[0]) return;
+          const catName = cols[0].toString().trim();
+          const catInfo = catMap[catName] || { id: 99, sub: '' };
+          const totalBudget = parseInt(cols[3]) || 0;
+
+          let parsedPlans = [];
+          if (cols[14]) {
+            try { parsedPlans = JSON.parse(cols[14]); }
+            catch (e) {
+              parsedPlans = [{ title: '세부 지원내용', budget: (totalBudget > 0 ? totalBudget.toLocaleString() + '천원' : '비예산'), desc: cols[10] || '-' }];
+            }
+          } else {
+            parsedPlans = [{ title: '세부 지원내용', budget: (totalBudget > 0 ? totalBudget.toLocaleString() + '천원' : '비예산'), desc: cols[10] || '-' }];
+          }
+
+          PROJECTS_DATA.push({
+            id: 'biz_' + idx,
+            catId: catInfo.id,
+            catName: catName,
+            catSub: catInfo.sub,
+            title: cols[1] || '-',
+            shortTitle: cols[2] || cols[1] || '-',
+            badge: totalBudget > 0 ? totalBudget.toLocaleString() + '천원' : '비예산',
+            finance: {
+              total: totalBudget,
+              city: parseInt(cols[4]) || 0,
+              prov: parseInt(cols[5]) || 0,
+              nat: parseInt(cols[6]) || 0,
+              fund: parseInt(cols[7]) || 0,
+              agency: cols[8] || '-',
+              matching: cols[9] || '-'
+            },
+            desc: cols[10] || '-',
+            plans: parsedPlans,
+            target: cols[11] || '-',
+            applyInfo: cols[12] || '-',
+            contact: cols[13] || '-',
+            docs: {
+              official: cols[15] ? cols[15].toString().trim() : '',
+              plan: cols[16] ? cols[16].toString().trim() : '',
+              status: cols[17] ? cols[17].toString().trim() : ''
+            }
+          });
+        });
+      }
+    }
+
+    const parsedGrievances = parseGrievanceWorkbook(workbook);
+    if (parsedGrievances.length > 0) {
+      GRIEVANCE_DATA.length = 0;
+      GRIEVANCE_DATA.push(...parsedGrievances);
+    }
+
+    parseIndustrySheets(workbook);
+  } catch (e) {
+    console.error("데이터 로드 실패:", e);
+  }
+
+  updateDashboardStats();
+  renderSidebarMenu();
+  renderDashboardCards();
+  initCharts();
+  updateRegionSelect();
+  renderGrievanceTables(GRIEVANCE_DATA);
+  renderIndustryView();
+}
+
+// ==========================================================================
+// 대시보드 총괄 및 사업 상세 렌더링
+// ==========================================================================
+function updateDashboardStats() {
+  let total = 0, cityFund = 0, prov = 0;
+  let catBudgets = { 1: 0, 2: 0, 3: 0, 4: 0 };
+
+  PROJECTS_DATA.forEach(p => {
+    total += p.finance.total;
+    cityFund += (p.finance.city + p.finance.fund);
+    prov += p.finance.prov;
+    if (catBudgets[p.catId] !== undefined) catBudgets[p.catId] += p.finance.total;
+  });
+
+  const toUk = (v) => (v / 100000).toFixed(2) + '억원';
+  const toUkShort = (v) => (v / 100000).toFixed(2) + '억';
+  const setTxt = (id, val) => { const e = document.getElementById(id); if (e) e.innerText = val; };
+
+  setTxt('banner-total-budget', toUk(total));
+  setTxt('banner-city-budget', toUk(cityFund));
+  setTxt('banner-prov-budget', toUk(prov));
+  setTxt('banner-total-count', `2026년 남양주시 4대 분야 ${PROJECTS_DATA.length}개 대표 시책 예산액 총 ${total.toLocaleString()}천원 편성 현황`);
+
+  setTxt('sidebar-total-budget', toUkShort(total));
+  setTxt('sidebar-cat1-budget', toUkShort(catBudgets[1]));
+  setTxt('sidebar-cat2-budget', toUkShort(catBudgets[2]));
+  setTxt('sidebar-cat3-budget', toUkShort(catBudgets[3]));
+  setTxt('sidebar-cat4-budget', toUkShort(catBudgets[4]));
+}
+
+function renderSidebarMenu() {
+  const makeNavItem = (p, badgeBgColor) => `
+    <li role="button" tabindex="0" class="nav-item sub-item" id="nav-${p.id}" onclick="openProjectDetail('${p.id}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openProjectDetail('${p.id}');}">
+      <span class="sub-item-name" title="${p.title}">${p.shortTitle}</span>
+      <span class="nav-badge" style="background:${badgeBgColor}; color:#fff;">${p.badge}</span>
+    </li>
+  `;
+  const setHTML = (id, html) => { const e = document.getElementById(id); if (e) e.innerHTML = html; };
+  setHTML('dynamic-nav-cat1', PROJECTS_DATA.filter(p => p.catId === 1).map(p => makeNavItem(p, '#2563eb')).join(''));
+  setHTML('dynamic-nav-cat2', PROJECTS_DATA.filter(p => p.catId === 2).map(p => makeNavItem(p, '#7c3aed')).join(''));
+  setHTML('dynamic-nav-cat3', PROJECTS_DATA.filter(p => p.catId === 3).map(p => makeNavItem(p, '#059669')).join(''));
+  setHTML('dynamic-nav-cat4', PROJECTS_DATA.filter(p => p.catId === 4).map(p => makeNavItem(p, '#d97706')).join(''));
+}
+
+function renderDashboardCards() {
+  const grid = document.getElementById('searchableCardsGrid');
+  if (!grid) return;
+  grid.innerHTML = PROJECTS_DATA.map(p => {
+    const badgeClass = p.catId === 2 ? 'badge-purple' : p.catId === 3 ? 'badge-green' : p.catId === 4 ? 'badge-amber' : 'badge-blue';
+    const topColor = p.catId === 2 ? '#7c3aed' : p.catId === 3 ? '#059669' : p.catId === 4 ? '#d97706' : 'var(--primary-light)';
+    return `
+      <div class="content-box searchable-card" style="border-top-color:${topColor};" data-category="${p.catName}">
+        <div class="box-header">
+          <span class="box-title" style="color:var(--primary);">${p.title}</span>
+          <span class="box-badge ${badgeClass}">${p.badge}</span>
+        </div>
+        <div class="box-desc">• ${p.desc}</div>
+        <div style="font-size:0.78rem; color:#64748b; margin-bottom:10px;">
+          <b>수행기관:</b> ${p.finance.agency} | <b>분야:</b> ${p.catName}
+        </div>
+        <button type="button" class="btn-outline" style="width:100%; background:#f0f7ff; color:var(--primary); border-color:var(--primary-light);" onclick="openProjectDetail('${p.id}')">
+          상세내용 및 핵심문서 관리 &rarr;
+        </button>
+      </div>
+    `;
+  }).join('');
+  const cnt = document.getElementById('searchResultCount');
+  if (cnt) cnt.innerText = `총 ${PROJECTS_DATA.length}개 사업 표시 중`;
+}
+
+function switchView(viewId) {
+  document.querySelectorAll('.view-panel').forEach(el => el.classList.add('hidden'));
+  document.querySelectorAll('.nav-item').forEach(el => el.classList.remove('active'));
+
+  const target = document.getElementById(`view-${viewId}`);
+  if (target) target.classList.remove('hidden');
+
+  const activeNav = document.getElementById(`nav-${viewId}`);
+  if (activeNav) activeNav.classList.add('active');
+
+  const meta = {
+    'dashboard': { title: '2026년 남양주시 기업 지원시책 종합 대시보드', desc: '기술지원·자금지원·판로개척·기업환경개선 4대 분야 대표 기업지원사업 및 예산액 현황 분석' },
+    'industry': { title: '📈 남양주시 산업 구조·기업 현황', desc: '기업·고용 41개월 및 공장등록 6개 반기 데이터 기반 종합 분석' },
+    'grievance': { title: '💬 기업애로사항 접수·관리', desc: '2026 v6 양식 기준 분야별·상태별·지역별 건의사항 및 추진 현황을 조회합니다.' },
+    'manual': { title: '📖 업무매뉴얼', desc: '맞춤형 기업애로 해결사업(e호조) 및 기업환경개선사업(보탬e) 업무 지침 가이드' },
+    'project-detail': { title: '사업 상세정보', desc: '해당 시책의 세부 추진계획 및 관련 문서를 관리합니다.' }
+  };
+
+  if (meta[viewId]) {
+    const titleEl = document.getElementById('view-title');
+    const descEl = document.getElementById('view-desc');
+    if (titleEl) titleEl.innerText = meta[viewId].title;
+    if (descEl) descEl.innerText = meta[viewId].desc;
+  }
+
+  if (viewId === 'industry') {
+    renderIndustryView();
+  }
+
+  if (window.innerWidth <= 768) {
+    const sidebar = document.getElementById('sidebar');
+    const overlay = document.getElementById('overlay');
+    if (sidebar) sidebar.classList.remove('open');
+    if (overlay) overlay.classList.remove('show');
+  }
+}
+
+function openProjectDetail(bizId) {
+  const proj = PROJECTS_DATA.find(p => p.id === bizId);
+  if (!proj) return;
+
+  switchView('project-detail');
+  const navEl = document.getElementById(`nav-${bizId}`);
+  if (navEl) navEl.classList.add('active');
+
+  const setTxt = (id, val) => { const e = document.getElementById(id); if (e) e.innerText = val; };
+  setTxt('view-title', proj.title);
+  setTxt('view-desc', `${proj.catName} - ${proj.catSub} | ${proj.desc}`);
+  setTxt('detail-proj-desc', proj.desc);
+  setTxt('detail-proj-agency', proj.finance.agency);
+
+  const fmt = v => v === 0 ? '-' : v.toLocaleString() + '천원';
+  setTxt('fin-total', fmt(proj.finance.total));
+  const finCity = document.getElementById('fin-city');
+  if (finCity) {
+    finCity.innerHTML = proj.finance.fund > 0
+      ? `${fmt(proj.finance.city)} <br><span style="font-size:0.74rem; color:#d97706;">(기금: ${fmt(proj.finance.fund)})</span>`
+      : fmt(proj.finance.city);
+  }
+  setTxt('fin-prov', fmt(proj.finance.prov));
+  setTxt('fin-nat', fmt(proj.finance.nat));
+  setTxt('fin-matching', proj.finance.matching);
+  setTxt('fin-exec', proj.finance.agency);
+
+  const planEl = document.getElementById('detail-tab-plan');
+  if (planEl) {
+    planEl.innerHTML = proj.plans.map(pl => `
+      <div class="content-box">
+        <div class="box-header">
+          <span class="box-title" style="color:var(--primary);">${pl.title}</span>
+          <span class="box-badge badge-green">${pl.budget}</span>
+        </div>
+        <div class="box-desc">${pl.desc}</div>
+      </div>
+    `).join('');
+  }
+
+  const histEl = document.getElementById('detail-history-custom');
+  if (histEl) {
+    histEl.innerHTML = `
+      <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; padding:18px; line-height:1.75;">
+        <h4 style="font-size:0.96rem; color:var(--primary); margin-bottom:10px; font-weight:800;">📌 신청방법 및 문의처 세부안내</h4>
+        <p style="font-size:0.88rem; color:#334155; margin-bottom:6px;"><b>지원 대상:</b> ${proj.target}</p>
+        <p style="font-size:0.88rem; color:#334155; margin-bottom:6px;"><b>신청 방법 및 기간:</b> ${proj.applyInfo}</p>
+        <p style="font-size:0.88rem; color:#334155;"><b>문의처 및 담당부서:</b> ${proj.contact}</p>
+      </div>
+    `;
+  }
+
+  renderAttachmentRows(proj);
+  switchDetailTab('plan');
+}
+
+function switchDetailTab(type) {
+  const isPlan = (type === 'plan');
+  const btnPlan = document.getElementById('tab-btn-plan');
+  const btnHist = document.getElementById('tab-btn-history');
+  if (btnPlan) btnPlan.classList.toggle('active', isPlan);
+  if (btnHist) btnHist.classList.toggle('active', !isPlan);
+  document.getElementById('detail-tab-plan').classList.toggle('hidden', !isPlan);
+  document.getElementById('detail-tab-history').classList.toggle('hidden', isPlan);
+}
+
+const FILE_CATS = [
+  { key: 'official', name: '사업관련 공문', badge: 'badge-blue' },
+  { key: 'plan', name: '추진계획/계획서', badge: 'badge-green' },
+  { key: 'status', name: '추진현황/정산서', badge: 'badge-amber' }
+];
+
+function renderAttachmentRows(proj) {
+  const cont = document.getElementById('detail-attachments-container');
+  if (!cont) return;
+  cont.innerHTML = FILE_CATS.map(cat => {
+    const filename = proj.docs[cat.key];
+    const isRegistered = Boolean(filename && filename.length > 0);
+    const safeFilename = encodeURIComponent(filename);
+    return `
+      <div class="file-manage-row">
+        <div>
+          <div style="display:flex; align-items:center; gap:8px; margin-bottom:4px;">
+            <span class="box-badge ${cat.badge}">${cat.name}</span>
+            <span style="font-weight:700; font-size:0.9rem;">문서 연동 상태</span>
+          </div>
+          <div style="font-size:0.83rem;">
+            ${isRegistered
+              ? `<span style="color:#047857; font-weight:800; background:#dcfce7; padding:2px 7px; border-radius:6px; margin-right:6px;">✓ 등록됨</span><span>${filename}</span>`
+              : `<span style="color:#94a3b8; font-style:italic;">미등록 (data.xlsx에 파일명 입력 필요)</span>`}
+          </div>
+        </div>
+        <button type="button" class="btn-download-file ${isRegistered ? '' : 'disabled'}" ${isRegistered ? `onclick="window.open('./${safeFilename}', '_blank')"` : 'disabled'}>
+          ${isRegistered ? '⬇ 서버에서 다운로드' : '다운로드 불가'}
+        </button>
+      </div>
+    `;
+  }).join('');
+}
+
+function filterDashboard() {
+  const q = (document.getElementById('dashboardSearch')?.value || '').toLowerCase().trim();
+  const cat = document.getElementById('categoryFilter')?.value || 'all';
+  let count = 0;
+  document.querySelectorAll('.searchable-card').forEach((card, idx) => {
+    const item = PROJECTS_DATA[idx];
+    const match = (!q || card.innerText.toLowerCase().includes(q)) && (cat === 'all' || item.catName === cat);
+    card.style.display = match ? 'flex' : 'none';
+    if (match) count++;
+  });
+  const cntEl = document.getElementById('searchResultCount');
+  if (cntEl) cntEl.innerText = `총 ${count}개 사업 표시 중`;
+}
+
+function syncSidebarSearch(val) {
+  const dashInput = document.getElementById('dashboardSearch');
+  if (dashInput) dashInput.value = val;
+  filterDashboard();
+
+  const q = val.toLowerCase().trim();
+  PROJECTS_DATA.forEach(p => {
+    const navEl = document.getElementById('nav-' + p.id);
+    if (!navEl) return;
+    const text = (p.title + ' ' + p.shortTitle + ' ' + p.desc + ' ' + p.catName).toLowerCase();
+    navEl.style.display = (!q || text.includes(q)) ? 'flex' : 'none';
+  });
+}
+
+// ==========================================================================
+// 기업애로사항 접수·관리 (2026v6 양식 기반)
+// ==========================================================================
+function updateRegionSelect() {
+  const select = document.getElementById('regionFilter');
+  if (!select) return;
+  const regions = [...new Set(GRIEVANCE_DATA.map(item => item.region || '기타'))].sort();
+  select.innerHTML = '<option value="all">전체 지역 보기</option>' + regions.map(r => `<option value="${r}">${r}</option>`).join('');
+}
+
+function renderGrievanceTables(dataList) {
+  const tbody = document.getElementById('grievance-tbody');
+  const catBox = document.getElementById('category-summary-content');
+  const summaryBox = document.getElementById('grievance-summary-content');
+  const regionBox = document.getElementById('region-summary-content');
+  if (!tbody || !catBox || !summaryBox || !regionBox) return;
+
+  const searchQuery = (document.getElementById('grievanceSearch')?.value || '').toLowerCase().trim();
+  const selectedCat = document.getElementById('grievanceCatFilter')?.value || 'all';
+  const selectedStatus = document.getElementById('statusFilter')?.value || 'all';
+  const selectedRegion = document.getElementById('regionFilter')?.value || 'all';
+
+  tbody.innerHTML = '';
+  if (!dataList || dataList.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="7" style="text-align:center; padding:28px; color:#94a3b8;">데이터가 없습니다.</td></tr>`;
+    return;
+  }
+
+  const activeList = dataList.filter(item => !(item.rawStatus || '').toString().includes('완료'));
+  const catOrder = ['1. 기업인회 및 경제단체', '2. 개별 기업', '3. 왕숙 도시첨단산단 입주'];
+  const catStats = {};
+  catOrder.forEach(c => {
+    catStats[c] = { total: 0, '진행 중': 0, '검토': 0, '장기검토': 0, '대기': 0, '불가': 0 };
+  });
+
+  const statusCounts = { '진행 중': 0, '검토': 0, '장기검토': 0, '대기': 0, '불가': 0 };
+  const regionCounts = {};
+
+  activeList.forEach(item => {
+    const stKey = normalizeGrievanceStatus(item.rawStatus);
+    if (statusCounts[stKey] !== undefined) statusCounts[stKey]++;
+    const regKey = item.region || '기타';
+    regionCounts[regKey] = (regionCounts[regKey] || 0) + 1;
+    const cKey = normalizeGrievanceCategory(item.category);
+    if (!catStats[cKey]) catStats[cKey] = { total: 0, '진행 중': 0, '검토': 0, '장기검토': 0, '대기': 0, '불가': 0 };
+    catStats[cKey].total++;
+    if (catStats[cKey][stKey] !== undefined) catStats[cKey][stKey]++;
+  });
+
+  // 1) 분야별 요약 카드
+  const totalAll = activeList.length;
+  const activeAll = statusCounts['진행 중'] + statusCounts['검토'];
+  const rateAll = totalAll > 0 ? ((activeAll / totalAll) * 100).toFixed(1) : '0.0';
+
+  let catHtml = `
+    <div class="content-box" role="button" tabindex="0" style="padding:14px 16px; border-top:3px solid var(--primary); background:#f8fafc; cursor:pointer;" onclick="document.getElementById('grievanceCatFilter').value='all'; filterGrievanceTable();" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();document.getElementById('grievanceCatFilter').value='all';filterGrievanceTable();}">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+        <span style="font-size:0.84rem; font-weight:800; color:var(--primary);">전체 합계</span>
+        <span class="box-badge badge-blue">추진율 ${rateAll}%</span>
+      </div>
+      <div style="font-size:1.35rem; font-weight:800; color:var(--text); margin-bottom:6px;">총 ${totalAll}건</div>
+      <div style="font-size:0.75rem; color:#475569; line-height:1.5;">
+        진행 <b>${statusCounts['진행 중']}</b> · 검토 <b>${statusCounts['검토']}</b> · 장기 <b>${statusCounts['장기검토']}</b> · 대기 <b>${statusCounts['대기']}</b> · 불가 <b>${statusCounts['불가']}</b>
+      </div>
+    </div>
+  `;
+
+  const borderColors = ['#2563eb', '#059669', '#d97706'];
+  catOrder.forEach((cName, i) => {
+    const st = catStats[cName];
+    const activeCnt = st['진행 중'] + st['검토'];
+    const rate = st.total > 0 ? ((activeCnt / st.total) * 100).toFixed(1) : '0.0';
+    catHtml += `
+      <div class="content-box" role="button" tabindex="0" style="padding:14px 16px; border-top:3px solid ${borderColors[i]}; cursor:pointer;" onclick="document.getElementById('grievanceCatFilter').value='${cName}'; filterGrievanceTable();" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();document.getElementById('grievanceCatFilter').value='${cName}';filterGrievanceTable();}">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; gap:6px;">
+          <span style="font-size:0.83rem; font-weight:700; color:var(--text);">${cName}</span>
+          <span class="box-badge badge-green">추진율 ${rate}%</span>
+        </div>
+        <div style="font-size:1.35rem; font-weight:800; color:${borderColors[i]}; margin-bottom:6px;">${st.total}건</div>
+        <div style="font-size:0.75rem; color:#475569; line-height:1.5;">
+          진행 <b>${st['진행 중']}</b> · 검토 <b>${st['검토']}</b> · 장기 <b>${st['장기검토']}</b> · 대기 <b>${st['대기']}</b> · 불가 <b>${st['불가']}</b>
+        </div>
+      </div>
+    `;
+  });
+  catBox.innerHTML = catHtml;
+
+  // 2) 상태별 요약 카드
+  summaryBox.innerHTML = Object.entries(statusCounts).map(([status, count]) => `
+    <div class="content-box" role="button" tabindex="0" style="text-align:center; padding:12px; cursor:pointer;" onclick="document.getElementById('statusFilter').value='${status}'; filterGrievanceTable();" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();document.getElementById('statusFilter').value='${status}';filterGrievanceTable();}">
+      <div style="font-size:0.8rem; font-weight:700; color:var(--text-muted);">${status}</div>
+      <div style="font-size:1.3rem; color:var(--primary); font-weight:800;">${count}건</div>
+    </div>
+  `).join('');
+
+  // 3) 지역별 요약 카드
+  regionBox.innerHTML = Object.entries(regionCounts).map(([reg, count]) => `
+    <div class="content-box" role="button" tabindex="0" style="text-align:center; padding:12px; cursor:pointer; border-top-color:var(--accent);" onclick="document.getElementById('regionFilter').value='${reg}'; filterGrievanceTable();" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();document.getElementById('regionFilter').value='${reg}';filterGrievanceTable();}">
+      <div style="font-size:0.8rem; font-weight:700; color:var(--text-muted);">${reg} 지역</div>
+      <div style="font-size:1.3rem; color:var(--accent); font-weight:800;">${count}건</div>
+    </div>
+  `).join('');
+
+  // 4) 필터링 및 테이블 렌더링
+  const filteredData = activeList.filter(item => {
+    const stNorm = normalizeGrievanceStatus(item.rawStatus);
+    const catNorm = normalizeGrievanceCategory(item.category);
+    const matchCat = (selectedCat === 'all' || catNorm === selectedCat);
+    const matchStatus = (selectedStatus === 'all' || stNorm === selectedStatus);
+    const matchRegion = (selectedRegion === 'all' || item.region === selectedRegion);
+    const matchQuery = !searchQuery || [catNorm, item.corpName, item.location, item.region, item.grievanceContent, item.processContent, stNorm]
+      .some(v => (v || '').toLowerCase().includes(searchQuery));
+    return matchCat && matchStatus && matchRegion && matchQuery;
+  });
+
+  if (filteredData.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="7" style="text-align:center; padding:26px; color:#94a3b8;">조건에 해당하는 건의사항이 없습니다.</td></tr>`;
+  } else {
+    tbody.innerHTML = filteredData.map((item, idx) => {
+      const stNorm = normalizeGrievanceStatus(item.rawStatus);
+      const catNorm = normalizeGrievanceCategory(item.category);
+      let badgeStyle = 'background:#fef9c3; color:#a16207;';
+      if (stNorm === '진행 중') badgeStyle = 'background:#dcfce7; color:#15803d;';
+      else if (stNorm === '불가') badgeStyle = 'background:#fee2e2; color:#dc2626;';
+      else if (stNorm === '장기검토') badgeStyle = 'background:#f3e8ff; color:#6d28d9;';
+      else if (stNorm === '대기') badgeStyle = 'background:#f1f5f9; color:#475569;';
+
+      let catBadgeClass = 'badge-blue';
+      if (catNorm.startsWith('2.')) catBadgeClass = 'badge-green';
+      else if (catNorm.startsWith('3.')) catBadgeClass = 'badge-amber';
+
+      return `
+        <tr>
+          <td style="text-align:center; font-weight:700; color:var(--primary);">${idx + 1}</td>
+          <td><span class="box-badge ${catBadgeClass}">${catNorm}</span></td>
+          <td><b>${item.corpName}</b></td>
+          <td>${item.location} <span style="font-size:0.75rem; color:#64748b;">(${item.region})</span></td>
+          <td>${item.grievanceContent}</td>
+          <td>${item.processContent}</td>
+          <td style="text-align:center;"><span class="box-badge" style="${badgeStyle}">${stNorm}</span></td>
+        </tr>
+      `;
+    }).join('');
+  }
+
+  const gCount = document.getElementById('grievance-count');
+  if (gCount) {
+    gCount.innerText = filteredData.length === activeList.length
+      ? `총 접수: ${activeList.length}건`
+      : `표시: ${filteredData.length}건 / 전체 ${activeList.length}건`;
+  }
+}
+
+function filterGrievanceTable() { renderGrievanceTables(GRIEVANCE_DATA); }
+
+function handleExcelUpload(event) {
+  const file = event.target.files[0];
+  if (!file) return;
+
+  const fileName = file.name.toLowerCase();
+  if (!fileName.endsWith('.xlsx') && !fileName.endsWith('.xls') && !fileName.endsWith('.csv')) {
+    alert('지원하지 않는 파일 형식입니다.\n엑셀(.xlsx, .xls) 또는 CSV(.csv) 파일로 다시 시도해 주세요.');
+    event.target.value = '';
+    return;
+  }
+
+  const reader = new FileReader();
+  reader.onload = function(e) {
+    try {
+      const workbook = XLSX.read(new Uint8Array(e.target.result), { type: 'array' });
+      if (!workbook.SheetNames || workbook.SheetNames.length === 0) {
+        alert('파일에 읽을 수 있는 시트가 없습니다.\n데이터가 입력된 엑셀 파일인지 확인 후 다시 시도해 주세요.');
+        return;
+      }
+
+      const parsedGrievances = parseGrievanceWorkbook(workbook);
+      const hasIndustry = workbook.SheetNames.some(s => s.startsWith('산업_'));
+      if (parsedGrievances.length === 0 && !hasIndustry) {
+        alert('인식 가능한 시트(애로사항, 서식별_원문정리, 또는 산업_요약KPI 등)를 찾지 못했습니다.\ndata.xlsx 또는 기업애로 2026v6 양식 파일인지 확인해 주세요.');
+        return;
+      }
+
+      if (parsedGrievances.length > 0) {
+        GRIEVANCE_DATA.length = 0;
+        GRIEVANCE_DATA.push(...parsedGrievances);
+      }
+      parseIndustrySheets(workbook);
+      updateRegionSelect();
+      renderGrievanceTables(GRIEVANCE_DATA);
+      renderIndustryView();
+      alert('업로드된 엑셀 파일로 현황판이 성공적으로 갱신되었습니다.');
+    } catch (err) {
+      alert('엑셀 파일을 읽는 중 오류가 발생했습니다.\n파일이 손상되었거나 암호가 설정되어 있지 않은지 확인한 뒤 .xlsx 형식으로 다시 저장해 시도해 주세요.');
+    }
+  };
+  reader.readAsArrayBuffer(file);
+  event.target.value = '';
+}
+
+function clearGrievanceData() {
+  const s = document.getElementById('grievanceSearch'); if (s) s.value = '';
+  const c = document.getElementById('grievanceCatFilter'); if (c) c.value = 'all';
+  const st = document.getElementById('statusFilter'); if (st) st.value = 'all';
+  fetchExcelData();
+  alert('깃허브(서버) data.xlsx 원본 데이터로 복원되었습니다.');
+}
+
+// ==========================================================================
+// 업무매뉴얼 (e호조 · 보탬e)
+// ==========================================================================
+function showManual(type) {
+  const box = document.getElementById('manual-detail-box');
+  if (!box) return;
+  box.classList.remove('hidden');
+  const isEhojo = (type === 'ehojo');
+  document.getElementById('manual-detail-title').innerText = isEhojo
+    ? '💰 e호조 회계지출 프로세스 매뉴얼'
+    : '📦 보탬e 보조금 교부정산 매뉴얼';
+  document.getElementById('manual-detail-desc').innerHTML = isEhojo
+    ? '세부사업계획 등록 ➔ 예산과목 배정 ➔ 지출품의 ➔ 지출원인행위 확정 ➔ 지급명령 및 계좌이체'
+    : '보조사업 공모 및 신청 접수 ➔ 심의위원회 선정평가 ➔ 보조금 교부결정 통보 ➔ 집행 모니터링 ➔ 실적보고서 검사 및 정산반납 확정';
+}
+
+// ==========================================================================
+// 대시보드 차트 (예산 비중 & 재원 분담)
+// ==========================================================================
+function initCharts() {
+  if (donutChartInst) donutChartInst.destroy();
+  if (barChartInst) barChartInst.destroy();
+
+  let catBudgets = { 1: 0, 2: 0, 3: 0, 4: 0 };
+  let catCity = { 1: 0, 2: 0, 3: 0, 4: 0 };
+  let catProv = { 1: 0, 2: 0, 3: 0, 4: 0 };
+  let catNatFund = { 1: 0, 2: 0, 3: 0, 4: 0 };
+
+  PROJECTS_DATA.forEach(p => {
+    catBudgets[p.catId] += p.finance.total;
+    catCity[p.catId] += p.finance.city;
+    catProv[p.catId] += p.finance.prov;
+    catNatFund[p.catId] += (p.finance.nat + p.finance.fund);
+  });
+
+  const totalOverall = Object.values(catBudgets).reduce((a, b) => a + b, 0);
+  const chartDesc = document.getElementById('chart-donut-desc');
+  if (chartDesc) chartDesc.innerText = `총 ${(totalOverall / 100000).toFixed(2)}억원 기준`;
+
+  Chart.defaults.font.family = "'Pretendard', sans-serif";
+  Chart.defaults.color = "#334155";
+
+  const donutCtx = document.getElementById('categoryDonutChart');
+  if (donutCtx) {
+    donutChartInst = new Chart(donutCtx.getContext('2d'), {
+      type: 'doughnut',
+      data: {
+        labels: ['1. 기술지원', '2. 자금지원', '3. 판로개척', '4. 기업환경개선'],
+        datasets: [{
+          data: [catBudgets[1], catBudgets[2], catBudgets[3], catBudgets[4]],
+          backgroundColor: ['#003894', '#009fe3', '#00a760', '#ef7d00'],
+          borderWidth: 3,
+          borderColor: '#ffffff',
+          hoverOffset: 8
+        }]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: {
+          legend: { position: 'bottom', labels: { boxWidth: 12, padding: 14, font: { size: 12, weight: 'bold' } } },
+          tooltip: {
+            callbacks: {
+              label: function(ctx) {
+                const val = ctx.raw;
+                const pct = totalOverall > 0 ? ((val / totalOverall) * 100).toFixed(1) : '0.0';
+                return ` ${ctx.label}: ${(val / 100000).toFixed(2)}억원 (${pct}%)`;
+              }
+            }
+          }
+        },
+        cutout: '65%'
+      }
+    });
+  }
+
+  const barCtx = document.getElementById('categoryBarChart');
+  if (barCtx) {
+    barChartInst = new Chart(barCtx.getContext('2d'), {
+      type: 'bar',
+      data: {
+        labels: ['기술지원', '자금지원', '판로개척', '기업환경개선'],
+        datasets: [
+          { label: '시비', data: [catCity[1] / 100000, catCity[2] / 100000, catCity[3] / 100000, catCity[4] / 100000], backgroundColor: '#003894', borderRadius: 5 },
+          { label: '도비', data: [catProv[1] / 100000, catProv[2] / 100000, catProv[3] / 100000, catProv[4] / 100000], backgroundColor: '#00a760', borderRadius: 5 },
+          { label: '국비/기금', data: [catNatFund[1] / 100000, catNatFund[2] / 100000, catNatFund[3] / 100000, catNatFund[4] / 100000], backgroundColor: '#ef7d00', borderRadius: 5 }
+        ]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        scales: {
+          x: { stacked: true, grid: { display: false } },
+          y: { stacked: true, ticks: { callback: v => v + '억' } }
+        },
+        plugins: {
+          legend: { position: 'top', labels: { boxWidth: 12, font: { size: 12, weight: 'bold' } } }
+        }
+      }
+    });
+  }
+}
+
+// ==========================================================================
+// 산업구조·기업현황 탭 렌더링
+// ==========================================================================
 function switchIndustryTab(tabName) {
   const tabs = ['timeseries', 'regions', 'comparison', 'policy'];
   tabs.forEach(t => {
     const panel = document.getElementById('ind-tab-' + t);
     const btn = document.getElementById('ind-tab-btn-' + t);
     if (!panel || !btn) return;
-    if (t === tabName) {
-      panel.classList.remove('hidden');
-      btn.className = "md:flex-1 py-3.5 md:py-4 px-2 md:px-3 text-xs sm:text-sm md:text-base font-extrabold text-nyjBlue border-b-4 border-nyjBlue bg-white transition-colors";
-    } else {
-      panel.classList.add('hidden');
-      btn.className = "md:flex-1 py-3.5 md:py-4 px-2 md:px-3 text-xs sm:text-sm md:text-base font-extrabold text-gray-500 border-b-4 border-transparent hover:bg-white/90 transition-colors";
-    }
+    const isActive = (t === tabName);
+    panel.classList.toggle('hidden', !isActive);
+    btn.classList.toggle('active', isActive);
   });
   if (tabName === 'timeseries') renderIndustryTimeseriesCharts();
   if (tabName === 'regions') renderIndustryRegionChart();
@@ -820,23 +977,23 @@ function renderIndustryKPI() {
   const grid = document.getElementById('industry-kpi-grid');
   if (!grid) return;
   if (!INDUSTRY_DATA.kpi.length) {
-    grid.innerHTML = '<div class="col-span-full bg-white p-8 rounded-3xl text-center text-gray-500 font-bold">data.xlsx에 산업_요약KPI 시트가 없습니다.</div>';
+    grid.innerHTML = '<div class="content-box" style="grid-column:1/-1; text-align:center; color:#64748b;">data.xlsx에 산업_요약KPI 시트가 없습니다.</div>';
     return;
   }
-  const borders = ['border-t-nyjBlue', 'border-t-nyjSkyBlue', 'border-t-nyjGreen', 'border-t-nyjOrange', 'border-t-purple-600', 'border-t-red-500'];
+  const topColors = ['#003894', '#009fe3', '#00a760', '#ef7d00', '#7c3aed', '#dc2626'];
   grid.innerHTML = INDUSTRY_DATA.kpi.map((item, idx) => {
     const numStr = typeof item.value === 'number' ? item.value.toLocaleString() : item.value;
     return `
-      <div class="glass-card rounded-2xl md:rounded-3xl p-4 md:p-6 border-t-[6px] md:border-t-8 ${borders[idx % borders.length]} shadow-md">
-        <div class="flex justify-between items-center mb-1.5 md:mb-2">
-          <span class="text-xs md:text-sm font-extrabold text-gray-600">${item.name}</span>
-          <span class="text-[11px] md:text-xs font-bold bg-gray-100 text-gray-600 px-2 py-0.5 md:px-2.5 md:py-1 rounded-lg">${item.date}</span>
+      <div class="content-box" style="border-top:4px solid ${topColors[idx % topColors.length]}; padding:16px 18px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+          <span style="font-size:0.84rem; font-weight:700; color:#475569;">${item.name}</span>
+          <span class="box-badge badge-gray">${item.date}</span>
         </div>
-        <div class="text-2xl md:text-3xl font-black text-gray-900 tracking-tight my-1.5 md:my-2">
-          ${numStr}<span class="text-sm md:text-lg font-bold text-gray-600 ml-1">${item.unit}</span>
+        <div style="font-size:1.65rem; font-weight:900; color:var(--text); margin:4px 0 8px;">
+          ${numStr}<span style="font-size:0.95rem; font-weight:700; color:#64748b; margin-left:3px;">${item.unit}</span>
         </div>
-        <div class="text-xs md:text-sm font-extrabold text-nyjBlue bg-blue-50 inline-block px-2.5 py-0.5 md:px-3 md:py-1 rounded-lg mb-1.5 md:mb-2">${item.delta}</div>
-        <p class="text-[11px] md:text-xs text-gray-600 font-bold leading-relaxed">${item.desc}</p>
+        <div style="margin-bottom:8px;"><span class="box-badge badge-blue">${item.delta}</span></div>
+        <p style="font-size:0.78rem; color:#64748b; line-height:1.45;">${item.desc}</p>
       </div>
     `;
   }).join('');
@@ -858,8 +1015,8 @@ function renderIndustryTimeseriesCharts() {
           {
             label: '활동기업 수 (개)',
             data: ts.map(d => d.corps),
-            borderColor: '#002978',
-            backgroundColor: 'rgba(0, 41, 120, 0.1)',
+            borderColor: '#003894',
+            backgroundColor: 'rgba(0, 56, 148, 0.1)',
             borderWidth: 3,
             tension: 0.3,
             yAxisID: 'y'
@@ -895,18 +1052,8 @@ function renderIndustryTimeseriesCharts() {
       data: {
         labels: ts.map(d => d.period),
         datasets: [
-          {
-            label: '남양주 거주 종사자',
-            data: ts.map(d => d.nyjWorkers),
-            backgroundColor: '#002978',
-            borderRadius: 6
-          },
-          {
-            label: '타 시군 거주 종사자',
-            data: ts.map(d => d.otherWorkers),
-            backgroundColor: '#009fe3',
-            borderRadius: 6
-          },
+          { label: '남양주 거주 종사자', data: ts.map(d => d.nyjWorkers), backgroundColor: '#003894', borderRadius: 5 },
+          { label: '타 시군 거주 종사자', data: ts.map(d => d.otherWorkers), backgroundColor: '#009fe3', borderRadius: 5 },
           {
             label: '타 시군 거주 비중(%)',
             data: ts.map(d => d.otherRatio),
@@ -961,8 +1108,8 @@ function renderIndustryRegionChart() {
 
   const sorted = [...INDUSTRY_DATA.regions].sort((a, b) => b[metric] - a[metric]);
   const colors = sorted.map(r => {
-    if (metric === '공장증감') return r[metric] >= 0 ? '#002978' : '#ef7d00';
-    if (metric === '신설집중도') return r[metric] >= 1.0 ? '#002978' : '#94a3b8';
+    if (metric === '공장증감') return r[metric] >= 0 ? '#003894' : '#ef7d00';
+    if (metric === '신설집중도') return r[metric] >= 1.0 ? '#003894' : '#94a3b8';
     return '#009fe3';
   });
 
@@ -976,7 +1123,7 @@ function renderIndustryRegionChart() {
         label: labelMap[metric] || metric,
         data: sorted.map(r => r[metric]),
         backgroundColor: colors,
-        borderRadius: 6
+        borderRadius: 5
       }]
     },
     options: {
@@ -986,7 +1133,7 @@ function renderIndustryRegionChart() {
       plugins: { legend: { display: false } },
       scales: {
         x: { grid: { color: 'rgba(0,0,0,0.06)' } },
-        y: { grid: { display: false }, ticks: { font: { size: 13, weight: 'bold' } } }
+        y: { grid: { display: false }, ticks: { font: { size: 12, weight: 'bold' } } }
       }
     }
   });
@@ -996,19 +1143,19 @@ function renderIndustryRegionTable() {
   const tbody = document.getElementById('ind-region-tbody');
   if (!tbody || !INDUSTRY_DATA.regions.length) return;
   tbody.innerHTML = INDUSTRY_DATA.regions.map(r => {
-    const fColor = r.공장증감 > 0 ? 'text-blue-700 font-extrabold' : r.공장증감 < 0 ? 'text-red-600 font-extrabold' : 'text-gray-500';
-    const eColor = r.종업원증감 > 0 ? 'text-blue-700 font-extrabold' : r.종업원증감 < 0 ? 'text-red-600 font-extrabold' : 'text-gray-500';
+    const fColor = r.공장증감 > 0 ? 'color:#003894; font-weight:800;' : r.공장증감 < 0 ? 'color:#dc2626; font-weight:800;' : 'color:#64748b;';
+    const eColor = r.종업원증감 > 0 ? 'color:#003894; font-weight:800;' : r.종업원증감 < 0 ? 'color:#dc2626; font-weight:800;' : 'color:#64748b;';
     return `
-      <tr class="hover:bg-blue-50/50 transition-colors">
-        <td class="p-3 text-center font-extrabold text-gray-900 whitespace-nowrap sticky left-0 bg-white z-10 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.08)]">${r.name}</td>
-        <td class="p-3 font-bold">${r.활동기업수.toLocaleString()}</td>
-        <td class="p-3 font-bold">${r.법인수.toLocaleString()}</td>
-        <td class="p-3 font-bold">${r.종사자수.toLocaleString()}</td>
-        <td class="p-3 font-bold">${r.남양주근무비중.toFixed(1)}%</td>
-        <td class="p-3 font-bold ${r.신설집중도 >= 1.0 ? 'text-nyjBlue' : 'text-gray-600'}">${r.신설집중도.toFixed(2)}</td>
-        <td class="p-3 font-bold">${r.공장수.toLocaleString()}</td>
-        <td class="p-3 ${fColor}">${r.공장증감 > 0 ? '+' : ''}${r.공장증감}</td>
-        <td class="p-3 ${eColor}">${r.종업원증감 > 0 ? '+' : ''}${r.종업원증감.toLocaleString()}</td>
+      <tr>
+        <td class="sticky-col" style="text-align:center; font-weight:800; color:var(--text);">${r.name}</td>
+        <td>${r.활동기업수.toLocaleString()}</td>
+        <td>${r.법인수.toLocaleString()}</td>
+        <td>${r.종사자수.toLocaleString()}</td>
+        <td>${r.남양주근무비중.toFixed(1)}%</td>
+        <td style="${r.신설집중도 >= 1.0 ? 'color:var(--primary); font-weight:700;' : ''}">${r.신설집중도.toFixed(2)}</td>
+        <td>${r.공장수.toLocaleString()}</td>
+        <td style="${fColor}">${r.공장증감 > 0 ? '+' : ''}${r.공장증감}</td>
+        <td style="${eColor}">${r.종업원증감 > 0 ? '+' : ''}${r.종업원증감.toLocaleString()}</td>
       </tr>
     `;
   }).join('');
@@ -1025,8 +1172,8 @@ function renderIndustryComparisonCharts() {
         data: {
           labels: INDUSTRY_DATA.industries.map(d => d.name),
           datasets: [
-            { label: '최근 1년 기업 증감(개)', data: INDUSTRY_DATA.industries.map(d => d.corpDelta), backgroundColor: '#002978', borderRadius: 6 },
-            { label: '최근 1년 종사자 증감(명)', data: INDUSTRY_DATA.industries.map(d => d.workerDelta), backgroundColor: '#00a760', borderRadius: 6 }
+            { label: '최근 1년 기업 증감(개)', data: INDUSTRY_DATA.industries.map(d => d.corpDelta), backgroundColor: '#003894', borderRadius: 5 },
+            { label: '최근 1년 종사자 증감(명)', data: INDUSTRY_DATA.industries.map(d => d.workerDelta), backgroundColor: '#00a760', borderRadius: 5 }
           ]
         },
         options: { responsive: true, maintainAspectRatio: false }
@@ -1046,8 +1193,8 @@ function renderIndustryComparisonCharts() {
             {
               label: '활동기업 수 (개)',
               data: INDUSTRY_DATA.cities.map(d => d.corps),
-              backgroundColor: INDUSTRY_DATA.cities.map(d => d.name === '남양주시' ? '#002978' : '#cbd5e1'),
-              borderRadius: 6,
+              backgroundColor: INDUSTRY_DATA.cities.map(d => d.name === '남양주시' ? '#003894' : '#cbd5e1'),
+              borderRadius: 5,
               yAxisID: 'y'
             },
             {
@@ -1079,15 +1226,15 @@ function renderIndustryCityTable() {
   tbody.innerHTML = INDUSTRY_DATA.cities.map(c => {
     const isNyj = c.name === '남양주시';
     return `
-      <tr class="${isNyj ? 'bg-blue-50/80 font-extrabold' : 'hover:bg-gray-50'}">
-        <td class="p-3 text-center font-extrabold whitespace-nowrap sticky left-0 z-10 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.08)] ${isNyj ? 'text-nyjBlue bg-blue-50' : 'text-gray-900 bg-white'}">${c.name}</td>
-        <td class="p-3 font-bold">${c.corps.toLocaleString()}</td>
-        <td class="p-3 font-bold">+${c.growth.toFixed(1)}%</td>
-        <td class="p-3 font-bold">${c.mfgRatio.toFixed(1)}%</td>
-        <td class="p-3 font-bold">${c.newRate.toFixed(1)}%</td>
-        <td class="p-3 font-bold">${c.closeRate.toFixed(1)}%</td>
-        <td class="p-3 font-bold">${c.avgEmp.toFixed(1)}명</td>
-        <td class="p-3 font-bold">${c.techCorps.toLocaleString()}</td>
+      <tr style="${isNyj ? 'background:#eff6ff; font-weight:800;' : ''}">
+        <td class="sticky-col" style="text-align:center; font-weight:800; ${isNyj ? 'color:var(--primary); background:#eff6ff;' : ''}">${c.name}</td>
+        <td>${c.corps.toLocaleString()}</td>
+        <td>+${c.growth.toFixed(1)}%</td>
+        <td>${c.mfgRatio.toFixed(1)}%</td>
+        <td>${c.newRate.toFixed(1)}%</td>
+        <td>${c.closeRate.toFixed(1)}%</td>
+        <td>${c.avgEmp.toFixed(1)}명</td>
+        <td>${c.techCorps.toLocaleString()}</td>
       </tr>
     `;
   }).join('');
