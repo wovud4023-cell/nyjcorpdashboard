@@ -1,5 +1,15 @@
-// 동적 데이터 배열 (오직 엑셀에서만 데이터를 가져옵니다)
-const PROJECTS_DATA = [];
+// ==========================================================================
+// 동적 데이터 저장소 (data.xlsx 연동 - 다중 연도 비교 지원)
+// ==========================================================================
+const ALL_PROJECTS = [];   // 모든 연도의 사업 행
+let AVAILABLE_YEARS = [];  // 예: [2026, 2027]
+let CURR_YEAR = 2027;      // 최신 연도 (당해연도)
+let PREV_YEAR = 2026;      // 직전 연도
+let GLOBAL_MODE = 'compare'; // 'compare' 또는 연도 문자열 ('2027', '2026' 등)
+let CURRENT_VIEW = 'dashboard';
+let ACTIVE_PROJECT_KEY = null;
+let DETAIL_MODE = 'compare';
+
 const GRIEVANCE_DATA = [];
 const INDUSTRY_DATA = {
   kpi: [],
@@ -11,6 +21,9 @@ const INDUSTRY_DATA = {
 
 let donutChartInst = null;
 let barChartInst = null;
+let compareCatChartInst = null;
+let compareSourceChartInst = null;
+let detailCompareChartInst = null;
 let indCharts = { ts: null, commute: null, region: null, core: null, city: null };
 
 const catMap = {
@@ -20,13 +33,15 @@ const catMap = {
   '기업환경개선': { id: 4, sub: '기업하기 좋은 도시 남양주' }
 };
 
-const nyjColors = ['#002978', '#009fe3', '#e6007e', '#ef7d00', '#00a760', '#7c3aed'];
-
 // 'sos8220'의 SHA-256 해시값
 const TARGET_HASH = "43ca49cf349f794f591fdc429a0801a628dfc7bbf4f5cbcc03c09578136f33d1";
 
 function resizeAllCharts() {
-  [donutChartInst, barChartInst, indCharts.ts, indCharts.commute, indCharts.region, indCharts.core, indCharts.city].forEach(ch => {
+  [
+    donutChartInst, barChartInst,
+    compareCatChartInst, compareSourceChartInst, detailCompareChartInst,
+    indCharts.ts, indCharts.commute, indCharts.region, indCharts.core, indCharts.city
+  ].forEach(ch => {
     if (ch && typeof ch.resize === 'function') ch.resize();
   });
 }
@@ -80,7 +95,9 @@ window.addEventListener('resize', () => {
   }, 150);
 });
 
-// SHA-256 해시 함수
+// ==========================================================================
+// 보안 인증 (SHA-256)
+// ==========================================================================
 async function hashPassword(message) {
   const msgBuffer = new TextEncoder('utf-8').encode(message);
   const hashBuffer = await crypto.subtle.digest('SHA-256', msgBuffer);
@@ -88,7 +105,6 @@ async function hashPassword(message) {
   return hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
 }
 
-// 전체 대시보드 비밀번호 검증
 async function verifyPassword() {
   const inputEl = document.getElementById("auth-password");
   if (!inputEl || !inputEl.value.trim()) {
@@ -110,8 +126,191 @@ async function verifyPassword() {
 }
 
 // ==========================================================================
-// 엑셀 파싱 (사업현황 + 애로사항 2026v6/원문정리 호환 + 산업통계 5종)
+// 유틸리티: 사업 키 정규화 및 증감 계산
 // ==========================================================================
+function makeProjectKey(title) {
+  return (title || '').toString().trim().replace(/\s+/g, ' ');
+}
+
+function getProjectsByYear(year) {
+  return ALL_PROJECTS.filter(p => p.year === Number(year));
+}
+
+function buildComparisonList() {
+  const prevList = getProjectsByYear(PREV_YEAR);
+  const currList = getProjectsByYear(CURR_YEAR);
+
+  const map = new Map();
+
+  // 당해연도(최신) 사업 먼저 등록
+  currList.forEach(p => {
+    map.set(p.projKey, {
+      projKey: p.projKey,
+      catId: p.catId,
+      catName: p.catName,
+      title: p.title,
+      shortTitle: p.shortTitle,
+      agency: p.finance.agency,
+      prev: null,
+      curr: p
+    });
+  });
+
+  // 직전연도 사업 매칭 (없으면 일몰로 추가)
+  prevList.forEach(p => {
+    if (map.has(p.projKey)) {
+      map.get(p.projKey).prev = p;
+    } else {
+      map.set(p.projKey, {
+        projKey: p.projKey,
+        catId: p.catId,
+        catName: p.catName,
+        title: p.title,
+        shortTitle: p.shortTitle,
+        agency: p.finance.agency,
+        prev: p,
+        curr: null
+      });
+    }
+  });
+
+  const result = [];
+  map.forEach(entry => {
+    const prevTotal = entry.prev ? entry.prev.finance.total : 0;
+    const currTotal = entry.curr ? entry.curr.finance.total : 0;
+    const diff = currTotal - prevTotal;
+
+    let status = '동결';
+    if (!entry.prev && entry.curr) status = '신규';
+    else if (entry.prev && !entry.curr) status = '일몰';
+    else if (diff > 0) status = '증액';
+    else if (diff < 0) status = '감액';
+
+    let rateStr = '-';
+    if (status === '신규') rateStr = '신규';
+    else if (status === '일몰') rateStr = '일몰';
+    else if (prevTotal > 0) {
+      const r = (diff / prevTotal) * 100;
+      rateStr = (r > 0 ? '+' : '') + r.toFixed(1) + '%';
+    } else if (diff === 0) {
+      rateStr = '0.0%';
+    }
+
+    result.push({
+      ...entry,
+      prevTotal,
+      currTotal,
+      diff,
+      status,
+      rateStr
+    });
+  });
+
+  result.sort((a, b) => a.catId - b.catId || a.title.localeCompare(b.title, 'ko'));
+  return result;
+}
+
+function getStatusBadgeHtml(status) {
+  const map = {
+    '신규': 'badge-purple',
+    '증액': 'badge-blue',
+    '감액': 'badge-red',
+    '동결': 'badge-gray',
+    '일몰': 'badge-amber'
+  };
+  return `<span class="box-badge ${map[status] || 'badge-gray'}">${status}</span>`;
+}
+
+function formatDeltaText(diff, prevVal) {
+  if (diff === 0) return '전년 동결 (0.0%)';
+  const sign = diff > 0 ? '▲ +' : '▼ ';
+  const uk = (Math.abs(diff) / 100000).toFixed(2);
+  const pct = prevVal > 0 ? ` (${diff > 0 ? '+' : ''}${((diff / prevVal) * 100).toFixed(1)}%)` : '';
+  return `${sign}${uk}억${pct}`;
+}
+
+// ==========================================================================
+// 엑셀 파싱 (사업현황 다중연도 + 애로사항 + 산업통계)
+// ==========================================================================
+function parseBusinessSheet(workbook) {
+  if (!workbook.SheetNames.includes('사업현황')) return;
+  const bizRows = XLSX.utils.sheet_to_json(workbook.Sheets['사업현황'], { header: 1, defval: '' });
+  if (bizRows.length <= 1) return;
+
+  const header0 = (bizRows[0][0] || '').toString().trim();
+  const hasYearCol = (header0 === '연도' || header0.includes('연도'));
+  const off = hasYearCol ? 1 : 0;
+
+  ALL_PROJECTS.length = 0;
+  bizRows.forEach((cols, idx) => {
+    if (idx === 0) return;
+    const catRaw = (cols[off] || '').toString().trim();
+    const titleRaw = (cols[off + 1] || '').toString().trim();
+    if (!catRaw || !titleRaw) return;
+
+    const yearVal = hasYearCol ? (parseInt(cols[0]) || 2026) : 2026;
+    const catInfo = catMap[catRaw] || { id: 99, sub: '' };
+    const totalBudget = parseInt(cols[off + 3]) || 0;
+
+    let parsedPlans = [];
+    const planCell = cols[off + 14];
+    if (planCell) {
+      try { parsedPlans = JSON.parse(planCell); }
+      catch (e) {
+        parsedPlans = [{ title: '세부 지원내용', budget: (totalBudget > 0 ? totalBudget.toLocaleString() + '천원' : '비예산'), desc: (cols[off + 10] || '-').toString() }];
+      }
+    } else {
+      parsedPlans = [{ title: '세부 지원내용', budget: (totalBudget > 0 ? totalBudget.toLocaleString() + '천원' : '비예산'), desc: (cols[off + 10] || '-').toString() }];
+    }
+
+    const projKey = makeProjectKey(titleRaw);
+    ALL_PROJECTS.push({
+      id: `biz_${yearVal}_${idx}`,
+      year: yearVal,
+      projKey: projKey,
+      catId: catInfo.id,
+      catName: catRaw,
+      catSub: catInfo.sub,
+      title: titleRaw,
+      shortTitle: (cols[off + 2] || titleRaw).toString().trim(),
+      badge: totalBudget > 0 ? totalBudget.toLocaleString() + '천원' : '비예산',
+      finance: {
+        total: totalBudget,
+        city: parseInt(cols[off + 4]) || 0,
+        prov: parseInt(cols[off + 5]) || 0,
+        nat: parseInt(cols[off + 6]) || 0,
+        fund: parseInt(cols[off + 7]) || 0,
+        agency: (cols[off + 8] || '-').toString().trim(),
+        matching: (cols[off + 9] || '-').toString().trim()
+      },
+      desc: (cols[off + 10] || '-').toString().trim(),
+      plans: parsedPlans,
+      target: (cols[off + 11] || '-').toString().trim(),
+      applyInfo: (cols[off + 12] || '-').toString().trim(),
+      contact: (cols[off + 13] || '-').toString().trim(),
+      docs: {
+        official: cols[off + 15] ? cols[off + 15].toString().trim() : '',
+        plan: cols[off + 16] ? cols[off + 16].toString().trim() : '',
+        status: cols[off + 17] ? cols[off + 17].toString().trim() : ''
+      }
+    });
+  });
+
+  // 연도 목록 추출 및 기본 모드 설정 (로그인 후 첫 화면 = 직전연도 vs 당해연도 비교)
+  AVAILABLE_YEARS = [...new Set(ALL_PROJECTS.map(p => p.year))].sort((a, b) => a - b);
+  if (AVAILABLE_YEARS.length >= 2) {
+    CURR_YEAR = AVAILABLE_YEARS[AVAILABLE_YEARS.length - 1];
+    PREV_YEAR = AVAILABLE_YEARS[AVAILABLE_YEARS.length - 2];
+    GLOBAL_MODE = 'compare';
+    DETAIL_MODE = 'compare';
+  } else if (AVAILABLE_YEARS.length === 1) {
+    CURR_YEAR = AVAILABLE_YEARS[0];
+    PREV_YEAR = AVAILABLE_YEARS[0];
+    GLOBAL_MODE = String(CURR_YEAR);
+    DETAIL_MODE = String(CURR_YEAR);
+  }
+}
+
 function inferRegionFromLocation(loc, corp = '') {
   const s = `${loc || ''} ${corp || ''}`;
   const rules = [
@@ -156,7 +355,6 @@ function normalizeGrievanceStatus(raw) {
 function parseGrievanceWorkbook(workbook) {
   const parsed = [];
 
-  // 1순위: '서식별_원문정리' 시트 (2026v6 원본 파일 직접 업로드 시)
   if (workbook.SheetNames.includes('서식별_원문정리')) {
     const rows = XLSX.utils.sheet_to_json(workbook.Sheets['서식별_원문정리'], { header: 1, defval: '' });
     let sectionIdx = 0;
@@ -180,6 +378,7 @@ function parseGrievanceWorkbook(workbook) {
       if (!bVal || bVal.startsWith('□') || bVal.startsWith('※')) return;
 
       parsed.push({
+        year: 2026,
         category: currentCat,
         corpName: bVal,
         location: cVal || '-',
@@ -192,27 +391,30 @@ function parseGrievanceWorkbook(workbook) {
     if (parsed.length > 0) return parsed;
   }
 
-  // 2순위: '애로사항' 시트 (통합 data.xlsx 표준 시트 - 2026v6 8컬럼 및 구버전 9컬럼 자동 판별)
   if (workbook.SheetNames.includes('애로사항')) {
     const rows = XLSX.utils.sheet_to_json(workbook.Sheets['애로사항'], { header: 1, defval: '' });
     if (rows.length > 1) {
-      const header0 = (rows[0][0] || '').toString().trim();
-      const isV6Format = header0 === '구분';
+      const h0 = (rows[0][0] || '').toString().trim();
+      const hasYearCol = (h0 === '연도' || h0.includes('연도'));
+      const isV6Format = hasYearCol || h0 === '구분';
+      const off = hasYearCol ? 1 : 0;
+
       rows.forEach((cols, idx) => {
         if (idx === 0) return;
         if (isV6Format) {
-          const corpVal = (cols[2] || '').toString().trim();
+          const corpVal = (cols[off + 2] || '').toString().trim();
           if (!corpVal) return;
-          const locVal = (cols[3] || '-').toString().trim();
-          const regVal = (cols[4] || '').toString().trim() || inferRegionFromLocation(locVal, corpVal);
+          const locVal = (cols[off + 3] || '-').toString().trim();
+          const regVal = (cols[off + 4] || '').toString().trim() || inferRegionFromLocation(locVal, corpVal);
           parsed.push({
-            category: normalizeGrievanceCategory(cols[0]),
+            year: hasYearCol ? (parseInt(cols[0]) || 2026) : 2026,
+            category: normalizeGrievanceCategory(cols[off]),
             corpName: corpVal,
             location: locVal,
             region: regVal,
-            grievanceContent: (cols[5] || '-').toString().trim(),
-            processContent: (cols[6] || '-').toString().trim(),
-            rawStatus: normalizeGrievanceStatus(cols[7])
+            grievanceContent: (cols[off + 5] || '-').toString().trim(),
+            processContent: (cols[off + 6] || '-').toString().trim(),
+            rawStatus: normalizeGrievanceStatus(cols[off + 7])
           });
         } else {
           if (!cols[0] && !cols[1]) return;
@@ -220,6 +422,7 @@ function parseGrievanceWorkbook(workbook) {
           const locVal = (cols[2] || '-').toString().trim();
           const regVal = (cols[3] || '').toString().trim() || inferRegionFromLocation(locVal, corpVal);
           parsed.push({
+            year: 2026,
             category: normalizeGrievanceCategory(cols[4]),
             corpName: corpVal,
             location: locVal,
@@ -232,26 +435,6 @@ function parseGrievanceWorkbook(workbook) {
       });
     }
     if (parsed.length > 0) return parsed;
-  }
-
-  // 3순위: '전체_통합관리대장' 시트
-  if (workbook.SheetNames.includes('전체_통합관리대장')) {
-    const rows = XLSX.utils.sheet_to_json(workbook.Sheets['전체_통합관리대장'], { header: 1, defval: '' });
-    rows.forEach((cols, idx) => {
-      if (idx < 4) return;
-      const corpVal = (cols[2] || '').toString().trim();
-      if (!corpVal) return;
-      const locVal = (cols[3] || '-').toString().trim();
-      parsed.push({
-        category: normalizeGrievanceCategory(cols[0]),
-        corpName: corpVal,
-        location: locVal,
-        region: inferRegionFromLocation(locVal, corpVal),
-        grievanceContent: (cols[4] || '-').toString().trim(),
-        processContent: (cols[5] || '-').toString().trim(),
-        rawStatus: normalizeGrievanceStatus(cols[6])
-      });
-    });
   }
 
   return parsed;
@@ -329,57 +512,7 @@ async function fetchExcelData() {
     const arrayBuffer = await res.arrayBuffer();
     const workbook = XLSX.read(arrayBuffer, { type: 'array' });
 
-    if (workbook.SheetNames.includes('사업현황')) {
-      const bizRows = XLSX.utils.sheet_to_json(workbook.Sheets['사업현황'], { header: 1 });
-      if (bizRows.length > 1) {
-        PROJECTS_DATA.length = 0;
-        bizRows.forEach((cols, idx) => {
-          if (idx === 0 || !cols[0]) return;
-          const catName = cols[0].toString().trim();
-          const catInfo = catMap[catName] || { id: 99, sub: '' };
-          const totalBudget = parseInt(cols[3]) || 0;
-
-          let parsedPlans = [];
-          if (cols[14]) {
-            try { parsedPlans = JSON.parse(cols[14]); }
-            catch (e) {
-              parsedPlans = [{ title: '세부 지원내용', budget: (totalBudget > 0 ? totalBudget.toLocaleString() + '천원' : '비예산'), desc: cols[10] || '-' }];
-            }
-          } else {
-            parsedPlans = [{ title: '세부 지원내용', budget: (totalBudget > 0 ? totalBudget.toLocaleString() + '천원' : '비예산'), desc: cols[10] || '-' }];
-          }
-
-          PROJECTS_DATA.push({
-            id: 'biz_' + idx,
-            catId: catInfo.id,
-            catName: catName,
-            catSub: catInfo.sub,
-            title: cols[1] || '-',
-            shortTitle: cols[2] || cols[1] || '-',
-            badge: totalBudget > 0 ? totalBudget.toLocaleString() + '천원' : '비예산',
-            finance: {
-              total: totalBudget,
-              city: parseInt(cols[4]) || 0,
-              prov: parseInt(cols[5]) || 0,
-              nat: parseInt(cols[6]) || 0,
-              fund: parseInt(cols[7]) || 0,
-              agency: cols[8] || '-',
-              matching: cols[9] || '-'
-            },
-            desc: cols[10] || '-',
-            plans: parsedPlans,
-            target: cols[11] || '-',
-            applyInfo: cols[12] || '-',
-            contact: cols[13] || '-',
-            docs: {
-              official: cols[15] ? cols[15].toString().trim() : '',
-              plan: cols[16] ? cols[16].toString().trim() : '',
-              status: cols[17] ? cols[17].toString().trim() : ''
-            }
-          });
-        });
-      }
-    }
+    parseBusinessSheet(workbook);
 
     const parsedGrievances = parseGrievanceWorkbook(workbook);
     if (parsedGrievances.length > 0) {
@@ -392,86 +525,554 @@ async function fetchExcelData() {
     console.error("데이터 로드 실패:", e);
   }
 
-  updateDashboardStats();
-  renderSidebarMenu();
-  renderDashboardCards();
-  initCharts();
-  updateRegionSelect();
+  populateYearDropdowns();
+  renderAllDashboardViews();
+  updateGrievanceFilters();
   renderGrievanceTables(GRIEVANCE_DATA);
   renderIndustryView();
+  switchView('dashboard');
 }
 
 // ==========================================================================
-// 대시보드 총괄 및 사업 상세 렌더링
+// 연도·비교 드롭다운 제어 (우측 상단 + 개별 사업 상세)
 // ==========================================================================
-function updateDashboardStats() {
-  let total = 0, cityFund = 0, prov = 0;
-  let catBudgets = { 1: 0, 2: 0, 3: 0, 4: 0 };
+function buildYearModeOptionsHtml() {
+  let html = '';
+  if (AVAILABLE_YEARS.length >= 2) {
+    html += `<option value="compare">📊 ${PREV_YEAR} vs ${CURR_YEAR} 비교</option>`;
+  }
+  [...AVAILABLE_YEARS].reverse().forEach(yr => {
+    html += `<option value="${yr}">📅 ${yr}년 현황</option>`;
+  });
+  return html;
+}
 
-  PROJECTS_DATA.forEach(p => {
+function populateYearDropdowns() {
+  const optHtml = buildYearModeOptionsHtml();
+  const globalSel = document.getElementById('globalYearMode');
+  const detailSel = document.getElementById('detailYearMode');
+  if (globalSel) {
+    globalSel.innerHTML = optHtml;
+    globalSel.value = GLOBAL_MODE;
+  }
+  if (detailSel) {
+    detailSel.innerHTML = optHtml;
+    detailSel.value = DETAIL_MODE;
+  }
+}
+
+function handleGlobalYearModeChange(newMode) {
+  GLOBAL_MODE = newMode;
+  DETAIL_MODE = newMode;
+  const detailSel = document.getElementById('detailYearMode');
+  if (detailSel) detailSel.value = newMode;
+
+  renderSidebarMenu();
+  updateSidebarBudgets();
+
+  if (CURRENT_VIEW === 'dashboard') {
+    renderDashboardForMode();
+    updateHeaderMeta('dashboard');
+  } else if (CURRENT_VIEW === 'project-detail' && ACTIVE_PROJECT_KEY) {
+    renderProjectDetailForMode();
+  }
+}
+
+function handleDetailYearModeChange(newMode) {
+  DETAIL_MODE = newMode;
+  GLOBAL_MODE = newMode;
+  const globalSel = document.getElementById('globalYearMode');
+  if (globalSel) globalSel.value = newMode;
+
+  renderSidebarMenu();
+  updateSidebarBudgets();
+  if (ACTIVE_PROJECT_KEY) {
+    renderProjectDetailForMode();
+  }
+}
+
+function renderAllDashboardViews() {
+  updateSidebarBudgets();
+  renderSidebarMenu();
+  renderDashboardForMode();
+}
+
+// ==========================================================================
+// 사이드바 렌더링 (연도·비교 모드 연동)
+// ==========================================================================
+function updateSidebarBudgets() {
+  const targetYear = (GLOBAL_MODE === 'compare') ? CURR_YEAR : Number(GLOBAL_MODE);
+  const list = getProjectsByYear(targetYear);
+
+  let total = 0;
+  const catBudgets = { 1: 0, 2: 0, 3: 0, 4: 0 };
+  list.forEach(p => {
     total += p.finance.total;
-    cityFund += (p.finance.city + p.finance.fund);
-    prov += p.finance.prov;
     if (catBudgets[p.catId] !== undefined) catBudgets[p.catId] += p.finance.total;
   });
 
-  const toUk = (v) => (v / 100000).toFixed(2) + '억원';
-  const toUkShort = (v) => (v / 100000).toFixed(2) + '억';
+  const toUkShort = v => (v / 100000).toFixed(2) + '억';
   const setTxt = (id, val) => { const e = document.getElementById(id); if (e) e.innerText = val; };
 
-  setTxt('banner-total-budget', toUk(total));
-  setTxt('banner-city-budget', toUk(cityFund));
-  setTxt('banner-prov-budget', toUk(prov));
-  setTxt('banner-total-count', `2026년 남양주시 4대 분야 ${PROJECTS_DATA.length}개 대표 시책 예산액 총 ${total.toLocaleString()}천원 편성 현황`);
-
+  setTxt('sidebar-dash-label', GLOBAL_MODE === 'compare' ? `📊 ${PREV_YEAR}·${CURR_YEAR} 예산 비교` : `📊 ${targetYear} 시책 총괄`);
   setTxt('sidebar-total-budget', toUkShort(total));
   setTxt('sidebar-cat1-budget', toUkShort(catBudgets[1]));
   setTxt('sidebar-cat2-budget', toUkShort(catBudgets[2]));
   setTxt('sidebar-cat3-budget', toUkShort(catBudgets[3]));
   setTxt('sidebar-cat4-budget', toUkShort(catBudgets[4]));
+
+  const catCounts = { 1: 0, 2: 0, 3: 0, 4: 0 };
+  list.forEach(p => { if (catCounts[p.catId] !== undefined) catCounts[p.catId]++; });
+  setTxt('sidebar-cat1-title', `1. 기술지원 (${catCounts[1]}개)`);
+  setTxt('sidebar-cat2-title', `2. 자금지원 (${catCounts[2]}개)`);
+  setTxt('sidebar-cat3-title', `3. 판로개척 (${catCounts[3]}개)`);
+  setTxt('sidebar-cat4-title', `4. 기업환경개선 (${catCounts[4]}개)`);
 }
 
 function renderSidebarMenu() {
+  const isCompare = (GLOBAL_MODE === 'compare');
+  const targetYear = isCompare ? CURR_YEAR : Number(GLOBAL_MODE);
+
+  const prevKeys = new Set(getProjectsByYear(targetYear - 1).map(p => p.projKey));
+  const hasPrevYear = AVAILABLE_YEARS.includes(targetYear - 1);
+
+  const items = isCompare
+    ? buildComparisonList().map(c => ({
+        projKey: c.projKey,
+        catId: c.catId,
+        title: c.title,
+        shortTitle: c.shortTitle,
+        badge: c.status === '일몰' ? '일몰' : (c.curr ? c.curr.badge : '-'),
+        isSunset: c.status === '일몰',
+        isNew: c.status === '신규'
+      }))
+    : getProjectsByYear(targetYear).map(p => ({
+        projKey: p.projKey,
+        catId: p.catId,
+        title: p.title,
+        shortTitle: p.shortTitle,
+        badge: p.badge,
+        isSunset: false,
+        isNew: hasPrevYear && !prevKeys.has(p.projKey)
+      }));
+
+  const safeKeyAttr = k => k.replace(/'/g, "\\'");
   const makeNavItem = (p, badgeBgColor) => `
-    <li role="button" tabindex="0" class="nav-item sub-item" id="nav-${p.id}" onclick="openProjectDetail('${p.id}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openProjectDetail('${p.id}');}">
-      <span class="sub-item-name" title="${p.title}">${p.shortTitle}</span>
-      <span class="nav-badge" style="background:${badgeBgColor}; color:#fff;">${p.badge}</span>
+    <li role="button" tabindex="0" class="nav-item sub-item ${ACTIVE_PROJECT_KEY === p.projKey && CURRENT_VIEW === 'project-detail' ? 'active' : ''}" data-proj-key="${p.projKey}" onclick="openProjectDetailByKey('${safeKeyAttr(p.projKey)}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openProjectDetailByKey('${safeKeyAttr(p.projKey)}');}">
+      <span class="sub-item-name" title="${p.title}">${p.isNew ? '<span style="background:#a855f7;color:#fff;font-size:0.65rem;padding:1px 4px;border-radius:4px;margin-right:4px;font-weight:800;">신규</span>' : ''}${p.shortTitle}</span>
+      <span class="nav-badge" style="background:${p.isSunset ? '#64748b' : badgeBgColor}; color:#fff;">${p.badge}</span>
     </li>
   `;
+
   const setHTML = (id, html) => { const e = document.getElementById(id); if (e) e.innerHTML = html; };
-  setHTML('dynamic-nav-cat1', PROJECTS_DATA.filter(p => p.catId === 1).map(p => makeNavItem(p, '#2563eb')).join(''));
-  setHTML('dynamic-nav-cat2', PROJECTS_DATA.filter(p => p.catId === 2).map(p => makeNavItem(p, '#7c3aed')).join(''));
-  setHTML('dynamic-nav-cat3', PROJECTS_DATA.filter(p => p.catId === 3).map(p => makeNavItem(p, '#059669')).join(''));
-  setHTML('dynamic-nav-cat4', PROJECTS_DATA.filter(p => p.catId === 4).map(p => makeNavItem(p, '#d97706')).join(''));
+  setHTML('dynamic-nav-cat1', items.filter(p => p.catId === 1).map(p => makeNavItem(p, '#2563eb')).join(''));
+  setHTML('dynamic-nav-cat2', items.filter(p => p.catId === 2).map(p => makeNavItem(p, '#7c3aed')).join(''));
+  setHTML('dynamic-nav-cat3', items.filter(p => p.catId === 3).map(p => makeNavItem(p, '#059669')).join(''));
+  setHTML('dynamic-nav-cat4', items.filter(p => p.catId === 4).map(p => makeNavItem(p, '#d97706')).join(''));
 }
 
-function renderDashboardCards() {
-  const grid = document.getElementById('searchableCardsGrid');
-  if (!grid) return;
-  grid.innerHTML = PROJECTS_DATA.map(p => {
-    const badgeClass = p.catId === 2 ? 'badge-purple' : p.catId === 3 ? 'badge-green' : p.catId === 4 ? 'badge-amber' : 'badge-blue';
-    const topColor = p.catId === 2 ? '#7c3aed' : p.catId === 3 ? '#059669' : p.catId === 4 ? '#d97706' : 'var(--primary-light)';
-    return `
-      <div class="content-box searchable-card" style="border-top-color:${topColor};" data-category="${p.catName}">
-        <div class="box-header">
-          <span class="box-title" style="color:var(--primary);">${p.title}</span>
-          <span class="box-badge ${badgeClass}">${p.badge}</span>
-        </div>
-        <div class="box-desc">• ${p.desc}</div>
-        <div style="font-size:0.78rem; color:#64748b; margin-bottom:10px;">
-          <b>수행기관:</b> ${p.finance.agency} | <b>분야:</b> ${p.catName}
-        </div>
-        <button type="button" class="btn-outline" style="width:100%; background:#f0f7ff; color:var(--primary); border-color:var(--primary-light);" onclick="openProjectDetail('${p.id}')">
-          상세내용 및 핵심문서 관리 &rarr;
-        </button>
+// ==========================================================================
+// 대시보드 렌더링 (비교 모드 vs 단일 연도 모드)
+// ==========================================================================
+function renderDashboardForMode() {
+  const cmpPanel = document.getElementById('dashboard-compare-panel');
+  const singlePanel = document.getElementById('dashboard-single-panel');
+  if (!cmpPanel || !singlePanel) return;
+
+  if (GLOBAL_MODE === 'compare' && AVAILABLE_YEARS.length >= 2) {
+    cmpPanel.classList.remove('hidden');
+    singlePanel.classList.add('hidden');
+    renderCompareDashboard();
+  } else {
+    cmpPanel.classList.add('hidden');
+    singlePanel.classList.remove('hidden');
+    const yr = (GLOBAL_MODE === 'compare') ? CURR_YEAR : Number(GLOBAL_MODE);
+    renderSingleYearDashboard(yr);
+  }
+}
+
+// --- 1-A. 연도별 예산 비교 대시보드 ---
+function renderCompareDashboard() {
+  const prevList = getProjectsByYear(PREV_YEAR);
+  const currList = getProjectsByYear(CURR_YEAR);
+  const cmpList = buildComparisonList();
+
+  const sumBy = (list, fn) => list.reduce((acc, p) => acc + fn(p), 0);
+  const prevTotal = sumBy(prevList, p => p.finance.total);
+  const currTotal = sumBy(currList, p => p.finance.total);
+  const prevCity = sumBy(prevList, p => p.finance.city + p.finance.fund);
+  const currCity = sumBy(currList, p => p.finance.city + p.finance.fund);
+  const prevProv = sumBy(prevList, p => p.finance.prov);
+  const currProv = sumBy(currList, p => p.finance.prov);
+
+  const toUk = v => (v / 100000).toFixed(2) + '억원';
+  const setTxt = (id, val) => { const e = document.getElementById(id); if (e) e.innerText = val; };
+
+  setTxt('compare-banner-title', `${PREV_YEAR}년 vs ${CURR_YEAR}년 기업 지원시책 예산 비교`);
+  setTxt('compare-banner-desc', `${PREV_YEAR}년(${prevList.length}개 사업, ${toUk(prevTotal)}) 대비 ${CURR_YEAR}년(${currList.length}개 사업, ${toUk(currTotal)}) 예산 증감 및 변동 현황`);
+  setTxt('cmp-curr-label', `${CURR_YEAR}년 총 지원예산`);
+  setTxt('cmp-curr-total', toUk(currTotal));
+  setTxt('cmp-total-delta', formatDeltaText(currTotal - prevTotal, prevTotal));
+  setTxt('cmp-curr-city', toUk(currCity));
+  setTxt('cmp-city-delta', formatDeltaText(currCity - prevCity, prevCity));
+  setTxt('cmp-curr-prov', toUk(currProv));
+  setTxt('cmp-prov-delta', formatDeltaText(currProv - prevProv, prevProv));
+
+  setTxt('compare-chart-heading', `📊 ${PREV_YEAR}년 vs ${CURR_YEAR}년 분야·재원 예산 비교 시각화`);
+  setTxt('cmp-th-prev', `${PREV_YEAR}년(천원)`);
+  setTxt('cmp-th-curr', `${CURR_YEAR}년(천원)`);
+
+  // 변동 상태 요약 카드
+  const counts = { '전체': cmpList.length, '신규': 0, '증액': 0, '감액': 0, '동결': 0, '일몰': 0 };
+  cmpList.forEach(c => { if (counts[c.status] !== undefined) counts[c.status]++; });
+
+  const statusMeta = [
+    { key: 'all', label: '전체 사업', cnt: counts['전체'], color: 'var(--primary)' },
+    { key: '신규', label: '신규 사업', cnt: counts['신규'], color: '#7c3aed' },
+    { key: '증액', label: '예산 증액', cnt: counts['증액'], color: '#003894' },
+    { key: '감액', label: '예산 감액', cnt: counts['감액'], color: '#dc2626' },
+    { key: '동결', label: '예산 동결', cnt: counts['동결'], color: '#64748b' },
+    { key: '일몰', label: '일몰(종료)', cnt: counts['일몰'], color: '#d97706' }
+  ];
+
+  const sumBox = document.getElementById('compare-status-summary');
+  if (sumBox) {
+    sumBox.innerHTML = statusMeta.map(m => `
+      <div class="content-box" role="button" tabindex="0" style="text-align:center; padding:12px; cursor:pointer; border-top-color:${m.color};" onclick="document.getElementById('compareStatusFilter').value='${m.key}'; renderCompareTable();" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();document.getElementById('compareStatusFilter').value='${m.key}';renderCompareTable();}">
+        <div style="font-size:0.78rem; font-weight:700; color:var(--text-muted);">${m.label}</div>
+        <div style="font-size:1.3rem; font-weight:800; color:${m.color}; margin-top:2px;">${m.cnt}건</div>
       </div>
-    `;
-  }).join('');
-  const cnt = document.getElementById('searchResultCount');
-  if (cnt) cnt.innerText = `총 ${PROJECTS_DATA.length}개 사업 표시 중`;
+    `).join('');
+  }
+
+  renderCompareCharts(prevList, currList);
+  renderCompareTable();
+}
+
+function renderCompareCharts(prevList, currList) {
+  if (compareCatChartInst) compareCatChartInst.destroy();
+  if (compareSourceChartInst) compareSourceChartInst.destroy();
+
+  const catLabels = ['기술지원', '자금지원', '판로개척', '기업환경개선'];
+  const sumCat = (list, catId) => list.filter(p => p.catId === catId).reduce((a, b) => a + b.finance.total, 0) / 100000;
+
+  const prevCats = [1, 2, 3, 4].map(id => Number(sumCat(prevList, id).toFixed(2)));
+  const currCats = [1, 2, 3, 4].map(id => Number(sumCat(currList, id).toFixed(2)));
+
+  Chart.defaults.font.family = "'Pretendard', sans-serif";
+  Chart.defaults.color = "#334155";
+
+  const ctx1 = document.getElementById('compareCatBarChart');
+  if (ctx1) {
+    compareCatChartInst = new Chart(ctx1.getContext('2d'), {
+      type: 'bar',
+      data: {
+        labels: catLabels,
+        datasets: [
+          { label: `${PREV_YEAR}년`, data: prevCats, backgroundColor: '#94a3b8', borderRadius: 5 },
+          { label: `${CURR_YEAR}년`, data: currCats, backgroundColor: '#003894', borderRadius: 5 }
+        ]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        scales: {
+          x: { grid: { display: false } },
+          y: { ticks: { callback: v => v + '억' } }
+        },
+        plugins: {
+          legend: { position: 'top', labels: { boxWidth: 12, font: { size: 12, weight: 'bold' } } }
+        }
+      }
+    });
+  }
+
+  const sumSrc = (list) => [
+    Number((list.reduce((a, b) => a + b.finance.city, 0) / 100000).toFixed(2)),
+    Number((list.reduce((a, b) => a + b.finance.prov, 0) / 100000).toFixed(2)),
+    Number((list.reduce((a, b) => a + b.finance.nat + b.finance.fund, 0) / 100000).toFixed(2))
+  ];
+
+  const ctx2 = document.getElementById('compareSourceBarChart');
+  if (ctx2) {
+    compareSourceChartInst = new Chart(ctx2.getContext('2d'), {
+      type: 'bar',
+      data: {
+        labels: ['시비', '도비', '국비·기금'],
+        datasets: [
+          { label: `${PREV_YEAR}년`, data: sumSrc(prevList), backgroundColor: '#cbd5e1', borderRadius: 5 },
+          { label: `${CURR_YEAR}년`, data: sumSrc(currList), backgroundColor: '#00a760', borderRadius: 5 }
+        ]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        scales: {
+          x: { grid: { display: false } },
+          y: { ticks: { callback: v => v + '억' } }
+        },
+        plugins: {
+          legend: { position: 'top', labels: { boxWidth: 12, font: { size: 12, weight: 'bold' } } }
+        }
+      }
+    });
+  }
+}
+
+function renderCompareTable() {
+  const tbody = document.getElementById('compare-tbody');
+  if (!tbody) return;
+
+  const q = (document.getElementById('compareSearch')?.value || '').toLowerCase().trim();
+  const cat = document.getElementById('compareCatFilter')?.value || 'all';
+  const st = document.getElementById('compareStatusFilter')?.value || 'all';
+
+  const cmpList = buildComparisonList();
+  const filtered = cmpList.filter(c => {
+    const matchCat = (cat === 'all' || c.catName === cat);
+    const matchSt = (st === 'all' || c.status === st);
+    const matchQ = !q || [c.title, c.shortTitle, c.catName, c.agency].some(v => (v || '').toLowerCase().includes(q));
+    return matchCat && matchSt && matchQ;
+  });
+
+  if (filtered.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="8" style="text-align:center; padding:26px; color:#94a3b8;">조건에 해당하는 사업이 없습니다.</td></tr>`;
+  } else {
+    const safeKeyAttr = k => k.replace(/'/g, "\\'");
+    tbody.innerHTML = filtered.map(c => {
+      const catBadge = c.catId === 2 ? 'badge-purple' : c.catId === 3 ? 'badge-green' : c.catId === 4 ? 'badge-amber' : 'badge-blue';
+      const diffCls = c.diff > 0 ? 'delta-up' : c.diff < 0 ? 'delta-down' : 'delta-same';
+      const diffText = c.diff > 0 ? `+${c.diff.toLocaleString()}` : c.diff.toLocaleString();
+      return `
+        <tr>
+          <td><span class="box-badge ${catBadge}">${c.catName}</span></td>
+          <td class="sticky-col" style="font-weight:800; color:var(--text);">${c.title}</td>
+          <td style="text-align:right; color:#475569;">${c.prev ? c.prevTotal.toLocaleString() : '-'}</td>
+          <td style="text-align:right; font-weight:800; color:var(--primary);">${c.curr ? c.currTotal.toLocaleString() : '-'}</td>
+          <td style="text-align:right;" class="${diffCls}">${diffText}</td>
+          <td style="text-align:right;" class="${diffCls}">${c.rateStr}</td>
+          <td style="text-align:center;">${getStatusBadgeHtml(c.status)}</td>
+          <td style="text-align:center;">
+            <button type="button" class="btn-outline btn-xs" style="color:var(--primary); border-color:var(--primary-light); background:#f0f7ff;" onclick="openProjectDetailByKey('${safeKeyAttr(c.projKey)}')">상세 비교 →</button>
+          </td>
+        </tr>
+      `;
+    }).join('');
+  }
+
+  const cntEl = document.getElementById('compareResultCount');
+  if (cntEl) cntEl.innerText = `총 ${filtered.length}개 사업`;
+}
+
+// --- 1-B. 단일 연도 현황 대시보드 ---
+function renderSingleYearDashboard(year) {
+  const list = getProjectsByYear(year);
+  const prevMap = new Map();
+  if (AVAILABLE_YEARS.includes(year - 1)) {
+    getProjectsByYear(year - 1).forEach(p => prevMap.set(p.projKey, p.finance.total));
+  }
+
+  let total = 0, cityFund = 0, prov = 0;
+  list.forEach(p => {
+    total += p.finance.total;
+    cityFund += (p.finance.city + p.finance.fund);
+    prov += p.finance.prov;
+  });
+
+  const toUk = v => (v / 100000).toFixed(2) + '억원';
+  const setTxt = (id, val) => { const e = document.getElementById(id); if (e) e.innerText = val; };
+  setTxt('banner-total-budget', toUk(total));
+  setTxt('banner-city-budget', toUk(cityFund));
+  setTxt('banner-prov-budget', toUk(prov));
+  setTxt('banner-total-count', `${year}년 남양주시 4대 분야 ${list.length}개 대표 시책 예산액 총 ${total.toLocaleString()}천원 편성 현황`);
+  setTxt('single-chart-heading', `📊 ${year}년 기업지원시책 분야별 예산 및 재원 배분 시각화`);
+
+  const grid = document.getElementById('searchableCardsGrid');
+  if (grid) {
+    const safeKeyAttr = k => k.replace(/'/g, "\\'");
+    grid.innerHTML = list.map(p => {
+      const badgeClass = p.catId === 2 ? 'badge-purple' : p.catId === 3 ? 'badge-green' : p.catId === 4 ? 'badge-amber' : 'badge-blue';
+      const topColor = p.catId === 2 ? '#7c3aed' : p.catId === 3 ? '#059669' : p.catId === 4 ? '#d97706' : 'var(--primary-light)';
+
+      let yoyBadge = '';
+      if (AVAILABLE_YEARS.includes(year - 1)) {
+        if (!prevMap.has(p.projKey)) {
+          yoyBadge = `<span class="box-badge badge-purple" style="margin-left:4px;">신규</span>`;
+        } else {
+          const d = p.finance.total - prevMap.get(p.projKey);
+          if (d > 0) yoyBadge = `<span class="box-badge badge-blue" style="margin-left:4px;">▲ +${d.toLocaleString()}</span>`;
+          else if (d < 0) yoyBadge = `<span class="box-badge badge-red" style="margin-left:4px;">▼ ${d.toLocaleString()}</span>`;
+        }
+      }
+
+      return `
+        <div class="content-box searchable-card" style="border-top-color:${topColor};" data-category="${p.catName}">
+          <div class="box-header">
+            <span class="box-title" style="color:var(--primary);">${p.title}</span>
+            <div style="display:flex; align-items:center; flex-wrap:wrap; justify-content:flex-end; gap:4px;">
+              <span class="box-badge ${badgeClass}">${p.badge}</span>${yoyBadge}
+            </div>
+          </div>
+          <div class="box-desc">• ${p.desc}</div>
+          <div style="font-size:0.78rem; color:#64748b; margin-bottom:10px;">
+            <b>수행기관:</b> ${p.finance.agency} | <b>분야:</b> ${p.catName}
+          </div>
+          <button type="button" class="btn-outline" style="width:100%; background:#f0f7ff; color:var(--primary); border-color:var(--primary-light);" onclick="openProjectDetailByKey('${safeKeyAttr(p.projKey)}')">
+            상세내용 및 연도별 비교 &rarr;
+          </button>
+        </div>
+      `;
+    }).join('');
+  }
+
+  filterDashboard();
+  initSingleYearCharts(list);
+}
+
+function initSingleYearCharts(list) {
+  if (donutChartInst) donutChartInst.destroy();
+  if (barChartInst) barChartInst.destroy();
+
+  const catBudgets = { 1: 0, 2: 0, 3: 0, 4: 0 };
+  const catCity = { 1: 0, 2: 0, 3: 0, 4: 0 };
+  const catProv = { 1: 0, 2: 0, 3: 0, 4: 0 };
+  const catNatFund = { 1: 0, 2: 0, 3: 0, 4: 0 };
+
+  list.forEach(p => {
+    if (catBudgets[p.catId] === undefined) return;
+    catBudgets[p.catId] += p.finance.total;
+    catCity[p.catId] += p.finance.city;
+    catProv[p.catId] += p.finance.prov;
+    catNatFund[p.catId] += (p.finance.nat + p.finance.fund);
+  });
+
+  const totalOverall = Object.values(catBudgets).reduce((a, b) => a + b, 0);
+  const chartDesc = document.getElementById('chart-donut-desc');
+  if (chartDesc) chartDesc.innerText = `총 ${(totalOverall / 100000).toFixed(2)}억원 기준`;
+
+  Chart.defaults.font.family = "'Pretendard', sans-serif";
+  Chart.defaults.color = "#334155";
+
+  const donutCtx = document.getElementById('categoryDonutChart');
+  if (donutCtx) {
+    donutChartInst = new Chart(donutCtx.getContext('2d'), {
+      type: 'doughnut',
+      data: {
+        labels: ['1. 기술지원', '2. 자금지원', '3. 판로개척', '4. 기업환경개선'],
+        datasets: [{
+          data: [catBudgets[1], catBudgets[2], catBudgets[3], catBudgets[4]],
+          backgroundColor: ['#003894', '#009fe3', '#00a760', '#ef7d00'],
+          borderWidth: 3,
+          borderColor: '#ffffff',
+          hoverOffset: 8
+        }]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: {
+          legend: { position: 'bottom', labels: { boxWidth: 12, padding: 14, font: { size: 12, weight: 'bold' } } },
+          tooltip: {
+            callbacks: {
+              label: function(ctx) {
+                const val = ctx.raw;
+                const pct = totalOverall > 0 ? ((val / totalOverall) * 100).toFixed(1) : '0.0';
+                return ` ${ctx.label}: ${(val / 100000).toFixed(2)}억원 (${pct}%)`;
+              }
+            }
+          }
+        },
+        cutout: '65%'
+      }
+    });
+  }
+
+  const barCtx = document.getElementById('categoryBarChart');
+  if (barCtx) {
+    barChartInst = new Chart(barCtx.getContext('2d'), {
+      type: 'bar',
+      data: {
+        labels: ['기술지원', '자금지원', '판로개척', '기업환경개선'],
+        datasets: [
+          { label: '시비', data: [catCity[1] / 100000, catCity[2] / 100000, catCity[3] / 100000, catCity[4] / 100000], backgroundColor: '#003894', borderRadius: 5 },
+          { label: '도비', data: [catProv[1] / 100000, catProv[2] / 100000, catProv[3] / 100000, catProv[4] / 100000], backgroundColor: '#00a760', borderRadius: 5 },
+          { label: '국비/기금', data: [catNatFund[1] / 100000, catNatFund[2] / 100000, catNatFund[3] / 100000, catNatFund[4] / 100000], backgroundColor: '#ef7d00', borderRadius: 5 }
+        ]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        scales: {
+          x: { stacked: true, grid: { display: false } },
+          y: { stacked: true, ticks: { callback: v => v + '억' } }
+        },
+        plugins: {
+          legend: { position: 'top', labels: { boxWidth: 12, font: { size: 12, weight: 'bold' } } }
+        }
+      }
+    });
+  }
+}
+
+function filterDashboard() {
+  const q = (document.getElementById('dashboardSearch')?.value || '').toLowerCase().trim();
+  const cat = document.getElementById('categoryFilter')?.value || 'all';
+  let count = 0;
+  document.querySelectorAll('.searchable-card').forEach(card => {
+    const cardCat = card.getAttribute('data-category');
+    const match = (!q || card.innerText.toLowerCase().includes(q)) && (cat === 'all' || cardCat === cat);
+    card.style.display = match ? 'flex' : 'none';
+    if (match) count++;
+  });
+  const cntEl = document.getElementById('searchResultCount');
+  if (cntEl) cntEl.innerText = `총 ${count}개 사업 표시 중`;
+}
+
+function syncSidebarSearch(val) {
+  const dashInput = document.getElementById('dashboardSearch');
+  if (dashInput) dashInput.value = val;
+  const cmpInput = document.getElementById('compareSearch');
+  if (cmpInput) cmpInput.value = val;
+
+  if (GLOBAL_MODE === 'compare') renderCompareTable();
+  else filterDashboard();
+
+  const q = val.toLowerCase().trim();
+  document.querySelectorAll('.nav-item.sub-item').forEach(el => {
+    const text = (el.innerText + ' ' + (el.getAttribute('data-proj-key') || '')).toLowerCase();
+    el.style.display = (!q || text.includes(q)) ? 'flex' : 'none';
+  });
+}
+
+// ==========================================================================
+// 뷰 전환 및 헤더 메타 업데이트
+// ==========================================================================
+function updateHeaderMeta(viewId) {
+  const yrTitle = GLOBAL_MODE === 'compare'
+    ? `${PREV_YEAR} vs ${CURR_YEAR} 기업 지원시책 예산 비교`
+    : `${GLOBAL_MODE}년 남양주시 기업 지원시책 종합 대시보드`;
+  const yrDesc = GLOBAL_MODE === 'compare'
+    ? `${PREV_YEAR}년 대비 ${CURR_YEAR}년 예산 증감·신규·일몰 현황 및 4대 분야 종합 비교`
+    : `${GLOBAL_MODE}년 기술지원·자금지원·판로개척·기업환경개선 4대 분야 사업 및 예산액 현황`;
+
+  const meta = {
+    'dashboard': { title: yrTitle, desc: yrDesc },
+    'industry': { title: '📈 남양주시 산업 구조·기업 현황', desc: '기업·고용 41개월 및 공장등록 6개 반기 데이터 기반 종합 분석' },
+    'grievance': { title: '💬 기업애로사항 접수·관리', desc: '2026 v6 양식 기준 분야별·상태별·지역별 건의사항 및 추진 현황을 조회합니다.' },
+    'manual': { title: '📖 업무매뉴얼', desc: '맞춤형 기업애로 해결사업(e호조) 및 기업환경개선사업(보탬e) 업무 지침 가이드' },
+    'project-detail': { title: '사업 상세정보', desc: '해당 시책의 연도별 비교, 세부 추진계획 및 관련 문서를 관리합니다.' }
+  };
+
+  if (meta[viewId]) {
+    const titleEl = document.getElementById('view-title');
+    const descEl = document.getElementById('view-desc');
+    if (titleEl) titleEl.innerText = meta[viewId].title;
+    if (descEl) descEl.innerText = meta[viewId].desc;
+  }
 }
 
 function switchView(viewId) {
+  CURRENT_VIEW = viewId;
   document.querySelectorAll('.view-panel').forEach(el => el.classList.add('hidden'));
   document.querySelectorAll('.nav-item').forEach(el => el.classList.remove('active'));
 
@@ -481,22 +1082,11 @@ function switchView(viewId) {
   const activeNav = document.getElementById(`nav-${viewId}`);
   if (activeNav) activeNav.classList.add('active');
 
-  const meta = {
-    'dashboard': { title: '2026년 남양주시 기업 지원시책 종합 대시보드', desc: '기술지원·자금지원·판로개척·기업환경개선 4대 분야 대표 기업지원사업 및 예산액 현황 분석' },
-    'industry': { title: '📈 남양주시 산업 구조·기업 현황', desc: '기업·고용 41개월 및 공장등록 6개 반기 데이터 기반 종합 분석' },
-    'grievance': { title: '💬 기업애로사항 접수·관리', desc: '2026 v6 양식 기준 분야별·상태별·지역별 건의사항 및 추진 현황을 조회합니다.' },
-    'manual': { title: '📖 업무매뉴얼', desc: '맞춤형 기업애로 해결사업(e호조) 및 기업환경개선사업(보탬e) 업무 지침 가이드' },
-    'project-detail': { title: '사업 상세정보', desc: '해당 시책의 세부 추진계획 및 관련 문서를 관리합니다.' }
-  };
+  updateHeaderMeta(viewId);
 
-  if (meta[viewId]) {
-    const titleEl = document.getElementById('view-title');
-    const descEl = document.getElementById('view-desc');
-    if (titleEl) titleEl.innerText = meta[viewId].title;
-    if (descEl) descEl.innerText = meta[viewId].desc;
-  }
-
-  if (viewId === 'industry') {
+  if (viewId === 'dashboard') {
+    renderDashboardForMode();
+  } else if (viewId === 'industry') {
     renderIndustryView();
   }
 
@@ -508,21 +1098,224 @@ function switchView(viewId) {
   }
 }
 
-function openProjectDetail(bizId) {
-  const proj = PROJECTS_DATA.find(p => p.id === bizId);
-  if (!proj) return;
+// ==========================================================================
+// 개별 사업 상세 화면 (연도별 비교 드롭다운 지원)
+// ==========================================================================
+function openProjectDetailByKey(projKey) {
+  ACTIVE_PROJECT_KEY = projKey;
+  DETAIL_MODE = GLOBAL_MODE;
+
+  const detailSel = document.getElementById('detailYearMode');
+  if (detailSel) detailSel.value = DETAIL_MODE;
 
   switchView('project-detail');
-  const navEl = document.getElementById(`nav-${bizId}`);
-  if (navEl) navEl.classList.add('active');
+  document.querySelectorAll('.nav-item.sub-item').forEach(el => {
+    el.classList.toggle('active', el.getAttribute('data-proj-key') === projKey);
+  });
+
+  renderProjectDetailForMode();
+}
+
+function renderProjectDetailForMode() {
+  const prevProj = ALL_PROJECTS.find(p => p.projKey === ACTIVE_PROJECT_KEY && p.year === PREV_YEAR) || null;
+  const currProj = ALL_PROJECTS.find(p => p.projKey === ACTIVE_PROJECT_KEY && p.year === CURR_YEAR) || null;
+  const baseProj = currProj || prevProj || ALL_PROJECTS.find(p => p.projKey === ACTIVE_PROJECT_KEY);
+  if (!baseProj) return;
 
   const setTxt = (id, val) => { const e = document.getElementById(id); if (e) e.innerText = val; };
-  setTxt('view-title', proj.title);
-  setTxt('view-desc', `${proj.catName} - ${proj.catSub} | ${proj.desc}`);
-  setTxt('detail-proj-desc', proj.desc);
-  setTxt('detail-proj-agency', proj.finance.agency);
+  const cmpPanel = document.getElementById('detail-compare-panel');
+  const singlePanel = document.getElementById('detail-single-panel');
 
+  if (DETAIL_MODE === 'compare' && AVAILABLE_YEARS.length >= 2) {
+    cmpPanel.classList.remove('hidden');
+    singlePanel.classList.add('hidden');
+
+    setTxt('view-title', `${baseProj.title} (${PREV_YEAR} vs ${CURR_YEAR} 비교)`);
+    setTxt('view-desc', `${baseProj.catName} - ${baseProj.catSub} | 연도별 예산·추진계획 비교`);
+    setTxt('detail-proj-desc', baseProj.desc);
+    setTxt('detail-proj-agency', baseProj.finance.agency);
+
+    renderDetailComparePanel(prevProj, currProj);
+  } else {
+    cmpPanel.classList.add('hidden');
+    singlePanel.classList.remove('hidden');
+
+    const yr = (DETAIL_MODE === 'compare') ? CURR_YEAR : Number(DETAIL_MODE);
+    const yrProj = ALL_PROJECTS.find(p => p.projKey === ACTIVE_PROJECT_KEY && p.year === yr);
+
+    if (!yrProj) {
+      setTxt('view-title', `${baseProj.title} (${yr}년 미편성)`);
+      setTxt('view-desc', `${yr}년에는 편성되지 않은 사업입니다. 상단 드롭다운에서 다른 연도 또는 비교 모드를 선택하세요.`);
+      setTxt('detail-proj-desc', `${yr}년 예산에 포함되지 않은 사업입니다.`);
+      setTxt('detail-proj-agency', '-');
+      ['fin-total', 'fin-city', 'fin-prov', 'fin-nat', 'fin-matching', 'fin-exec'].forEach(id => setTxt(id, '-'));
+      const planEl = document.getElementById('detail-tab-plan');
+      if (planEl) planEl.innerHTML = `<div class="content-box" style="grid-column:1/-1; text-align:center; color:#64748b;">${yr}년 데이터가 없습니다.</div>`;
+      const histEl = document.getElementById('detail-history-custom');
+      if (histEl) histEl.innerHTML = `<div style="padding:18px; color:#64748b; text-align:center;">${yr}년 데이터가 없습니다.</div>`;
+      const attEl = document.getElementById('detail-attachments-container');
+      if (attEl) attEl.innerHTML = '';
+      return;
+    }
+
+    setTxt('view-title', `${yrProj.title} (${yr}년)`);
+    setTxt('view-desc', `${yrProj.catName} - ${yrProj.catSub} | ${yrProj.desc}`);
+    setTxt('detail-proj-desc', yrProj.desc);
+    setTxt('detail-proj-agency', yrProj.finance.agency);
+
+    renderDetailSinglePanel(yrProj);
+  }
+}
+
+function renderDetailComparePanel(prevProj, currProj) {
+  const prevTotal = prevProj ? prevProj.finance.total : 0;
+  const currTotal = currProj ? currProj.finance.total : 0;
+  const diff = currTotal - prevTotal;
+
+  let status = '동결';
+  if (!prevProj && currProj) status = '신규';
+  else if (prevProj && !currProj) status = '일몰';
+  else if (diff > 0) status = '증액';
+  else if (diff < 0) status = '감액';
+
+  const statusEl = document.getElementById('detail-cmp-status-badge');
+  if (statusEl) {
+    const clsMap = { '신규': 'badge-purple', '증액': 'badge-blue', '감액': 'badge-red', '동결': 'badge-gray', '일몰': 'badge-amber' };
+    statusEl.className = `box-badge ${clsMap[status] || 'badge-gray'}`;
+    statusEl.innerText = `${status} (${formatDeltaText(diff, prevTotal)})`;
+  }
+
+  document.getElementById('detail-cmp-th-prev').innerText = `${PREV_YEAR}년`;
+  document.getElementById('detail-cmp-th-curr').innerText = `${CURR_YEAR}년`;
+
+  const rows = [
+    { label: '총 사업비', key: 'total', bold: true },
+    { label: '시비 (남양주시)', key: 'city' },
+    { label: '도비 (경기도)', key: 'prov' },
+    { label: '국비 (정부)', key: 'nat' },
+    { label: '기금', key: 'fund' }
+  ];
+
+  const tbody = document.getElementById('detail-cmp-finance-tbody');
+  if (tbody) {
+    tbody.innerHTML = rows.map(r => {
+      const pv = prevProj ? prevProj.finance[r.key] : 0;
+      const cv = currProj ? currProj.finance[r.key] : 0;
+      const d = cv - pv;
+      const dCls = d > 0 ? 'delta-up' : d < 0 ? 'delta-down' : 'delta-same';
+      const dTxt = d > 0 ? `+${d.toLocaleString()}` : d.toLocaleString();
+      const rate = pv > 0 ? `${d > 0 ? '+' : ''}${((d / pv) * 100).toFixed(1)}%` : (cv > 0 ? '신규' : '-');
+      const rowBg = r.bold ? 'background:#f8fafc; font-weight:800;' : '';
+      return `
+        <tr style="${rowBg}">
+          <td style="text-align:left; font-weight:${r.bold ? '800' : '600'};">${r.label}</td>
+          <td>${pv > 0 ? pv.toLocaleString() : '-'}</td>
+          <td style="font-weight:700; color:var(--primary);">${cv > 0 ? cv.toLocaleString() : '-'}</td>
+          <td class="${dCls}">${dTxt}</td>
+          <td class="${dCls}">${rate}</td>
+        </tr>
+      `;
+    }).join('');
+  }
+
+  // 개별 사업 비교 차트
+  if (detailCompareChartInst) detailCompareChartInst.destroy();
+  const ctx = document.getElementById('detailCompareChart');
+  if (ctx) {
+    const getVals = p => p ? [p.finance.total, p.finance.city, p.finance.prov, p.finance.nat + p.finance.fund] : [0, 0, 0, 0];
+    detailCompareChartInst = new Chart(ctx.getContext('2d'), {
+      type: 'bar',
+      data: {
+        labels: ['총사업비', '시비', '도비', '국비·기금'],
+        datasets: [
+          { label: `${PREV_YEAR}년`, data: getVals(prevProj), backgroundColor: '#94a3b8', borderRadius: 5 },
+          { label: `${CURR_YEAR}년`, data: getVals(currProj), backgroundColor: '#003894', borderRadius: 5 }
+        ]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        scales: {
+          x: { grid: { display: false } },
+          y: { ticks: { callback: v => v.toLocaleString() } }
+        },
+        plugins: {
+          legend: { position: 'top', labels: { boxWidth: 12, font: { size: 12, weight: 'bold' } } }
+        }
+      }
+    });
+  }
+
+  // 추진계획 좌/우 비교
+  const renderPlanCol = (yr, proj, accent) => {
+    if (!proj) {
+      return `
+        <div class="content-box" style="border-top:4px solid #cbd5e1; background:#f8fafc;">
+          <div class="box-header"><span class="box-title" style="color:#64748b;">${yr}년 추진계획</span><span class="box-badge badge-gray">미편성</span></div>
+          <div class="box-desc" style="color:#94a3b8;">${yr}년에는 해당 사업 데이터가 없습니다.</div>
+        </div>
+      `;
+    }
+    return `
+      <div class="content-box" style="border-top:4px solid ${accent};">
+        <div class="box-header">
+          <span class="box-title" style="color:${accent};">📅 ${yr}년 추진계획</span>
+          <span class="box-badge badge-blue">${proj.badge}</span>
+        </div>
+        <div style="display:flex; flex-direction:column; gap:10px;">
+          ${proj.plans.map(pl => `
+            <div style="background:#f8fafc; border:1px solid var(--border); border-radius:8px; padding:12px;">
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; margin-bottom:4px;">
+                <b style="color:var(--primary); font-size:0.86rem;">${pl.title}</b>
+                <span class="box-badge badge-green">${pl.budget}</span>
+              </div>
+              <div style="font-size:0.82rem; color:#475569; white-space:pre-line; line-height:1.5;">${pl.desc}</div>
+            </div>
+          `).join('')}
+        </div>
+      </div>
+    `;
+  };
+
+  const cmpPlansEl = document.getElementById('detail-cmp-plans');
+  if (cmpPlansEl) {
+    cmpPlansEl.innerHTML = renderPlanCol(PREV_YEAR, prevProj, '#64748b') + renderPlanCol(CURR_YEAR, currProj, 'var(--primary)');
+  }
+
+  // 신청방법·문의처 및 문서 비교
+  const renderMetaCol = (yr, proj, accent) => {
+    if (!proj) {
+      return `<div class="content-box" style="border-top:4px solid #cbd5e1; background:#f8fafc;"><div class="box-desc" style="color:#94a3b8;">${yr}년 데이터 없음</div></div>`;
+    }
+    const docLinks = FILE_CATS.map(cat => {
+      const fn = proj.docs[cat.key];
+      if (!fn) return `<span style="font-size:0.78rem; color:#94a3b8;">${cat.name}: 미등록</span>`;
+      return `<button type="button" class="btn-outline btn-xs" style="color:var(--primary); border-color:var(--primary-light);" onclick="window.open('./${encodeURIComponent(fn)}', '_blank')">⬇ ${cat.name}</button>`;
+    }).join(' ');
+
+    return `
+      <div class="content-box" style="border-top:4px solid ${accent};">
+        <div class="box-header"><span class="box-title" style="color:${accent};">📌 ${yr}년 신청·문의 및 문서</span><span class="box-badge badge-gray">${proj.finance.matching}</span></div>
+        <div style="font-size:0.84rem; color:#334155; line-height:1.65; margin-bottom:10px;">
+          <p><b>지원 대상:</b> ${proj.target}</p>
+          <p><b>신청 방법:</b> ${proj.applyInfo}</p>
+          <p><b>문의 부서:</b> ${proj.contact}</p>
+        </div>
+        <div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center; padding-top:8px; border-top:1px solid var(--border);">${docLinks}</div>
+      </div>
+    `;
+  };
+
+  const cmpMetaEl = document.getElementById('detail-cmp-meta');
+  if (cmpMetaEl) {
+    cmpMetaEl.innerHTML = renderMetaCol(PREV_YEAR, prevProj, '#64748b') + renderMetaCol(CURR_YEAR, currProj, 'var(--accent)');
+  }
+}
+
+function renderDetailSinglePanel(proj) {
+  const setTxt = (id, val) => { const e = document.getElementById(id); if (e) e.innerText = val; };
   const fmt = v => v === 0 ? '-' : v.toLocaleString() + '천원';
+
   setTxt('fin-total', fmt(proj.finance.total));
   const finCity = document.getElementById('fin-city');
   if (finCity) {
@@ -608,42 +1401,20 @@ function renderAttachmentRows(proj) {
   }).join('');
 }
 
-function filterDashboard() {
-  const q = (document.getElementById('dashboardSearch')?.value || '').toLowerCase().trim();
-  const cat = document.getElementById('categoryFilter')?.value || 'all';
-  let count = 0;
-  document.querySelectorAll('.searchable-card').forEach((card, idx) => {
-    const item = PROJECTS_DATA[idx];
-    const match = (!q || card.innerText.toLowerCase().includes(q)) && (cat === 'all' || item.catName === cat);
-    card.style.display = match ? 'flex' : 'none';
-    if (match) count++;
-  });
-  const cntEl = document.getElementById('searchResultCount');
-  if (cntEl) cntEl.innerText = `총 ${count}개 사업 표시 중`;
-}
-
-function syncSidebarSearch(val) {
-  const dashInput = document.getElementById('dashboardSearch');
-  if (dashInput) dashInput.value = val;
-  filterDashboard();
-
-  const q = val.toLowerCase().trim();
-  PROJECTS_DATA.forEach(p => {
-    const navEl = document.getElementById('nav-' + p.id);
-    if (!navEl) return;
-    const text = (p.title + ' ' + p.shortTitle + ' ' + p.desc + ' ' + p.catName).toLowerCase();
-    navEl.style.display = (!q || text.includes(q)) ? 'flex' : 'none';
-  });
-}
-
 // ==========================================================================
-// 기업애로사항 접수·관리 (2026v6 양식 기반)
+// 기업애로사항 접수·관리 (2026v6 양식 + 연도 필터)
 // ==========================================================================
-function updateRegionSelect() {
-  const select = document.getElementById('regionFilter');
-  if (!select) return;
-  const regions = [...new Set(GRIEVANCE_DATA.map(item => item.region || '기타'))].sort();
-  select.innerHTML = '<option value="all">전체 지역 보기</option>' + regions.map(r => `<option value="${r}">${r}</option>`).join('');
+function updateGrievanceFilters() {
+  const regSelect = document.getElementById('regionFilter');
+  if (regSelect) {
+    const regions = [...new Set(GRIEVANCE_DATA.map(item => item.region || '기타'))].sort();
+    regSelect.innerHTML = '<option value="all">전체 지역 보기</option>' + regions.map(r => `<option value="${r}">${r}</option>`).join('');
+  }
+  const yrSelect = document.getElementById('grievanceYearFilter');
+  if (yrSelect) {
+    const years = [...new Set(GRIEVANCE_DATA.map(item => item.year || 2026))].sort((a, b) => b - a);
+    yrSelect.innerHTML = '<option value="all">전체 연도</option>' + years.map(y => `<option value="${y}">${y}년</option>`).join('');
+  }
 }
 
 function renderGrievanceTables(dataList) {
@@ -653,6 +1424,7 @@ function renderGrievanceTables(dataList) {
   const regionBox = document.getElementById('region-summary-content');
   if (!tbody || !catBox || !summaryBox || !regionBox) return;
 
+  const selectedYear = document.getElementById('grievanceYearFilter')?.value || 'all';
   const searchQuery = (document.getElementById('grievanceSearch')?.value || '').toLowerCase().trim();
   const selectedCat = document.getElementById('grievanceCatFilter')?.value || 'all';
   const selectedStatus = document.getElementById('statusFilter')?.value || 'all';
@@ -660,11 +1432,16 @@ function renderGrievanceTables(dataList) {
 
   tbody.innerHTML = '';
   if (!dataList || dataList.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="7" style="text-align:center; padding:28px; color:#94a3b8;">데이터가 없습니다.</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="8" style="text-align:center; padding:28px; color:#94a3b8;">데이터가 없습니다.</td></tr>`;
     return;
   }
 
-  const activeList = dataList.filter(item => !(item.rawStatus || '').toString().includes('완료'));
+  const activeList = dataList.filter(item => {
+    const notDone = !(item.rawStatus || '').toString().includes('완료');
+    const matchYr = (selectedYear === 'all' || String(item.year || 2026) === selectedYear);
+    return notDone && matchYr;
+  });
+
   const catOrder = ['1. 기업인회 및 경제단체', '2. 개별 기업', '3. 왕숙 도시첨단산단 입주'];
   const catStats = {};
   catOrder.forEach(c => {
@@ -685,7 +1462,6 @@ function renderGrievanceTables(dataList) {
     if (catStats[cKey][stKey] !== undefined) catStats[cKey][stKey]++;
   });
 
-  // 1) 분야별 요약 카드
   const totalAll = activeList.length;
   const activeAll = statusCounts['진행 중'] + statusCounts['검토'];
   const rateAll = totalAll > 0 ? ((activeAll / totalAll) * 100).toFixed(1) : '0.0';
@@ -723,7 +1499,6 @@ function renderGrievanceTables(dataList) {
   });
   catBox.innerHTML = catHtml;
 
-  // 2) 상태별 요약 카드
   summaryBox.innerHTML = Object.entries(statusCounts).map(([status, count]) => `
     <div class="content-box" role="button" tabindex="0" style="text-align:center; padding:12px; cursor:pointer;" onclick="document.getElementById('statusFilter').value='${status}'; filterGrievanceTable();" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();document.getElementById('statusFilter').value='${status}';filterGrievanceTable();}">
       <div style="font-size:0.8rem; font-weight:700; color:var(--text-muted);">${status}</div>
@@ -731,7 +1506,6 @@ function renderGrievanceTables(dataList) {
     </div>
   `).join('');
 
-  // 3) 지역별 요약 카드
   regionBox.innerHTML = Object.entries(regionCounts).map(([reg, count]) => `
     <div class="content-box" role="button" tabindex="0" style="text-align:center; padding:12px; cursor:pointer; border-top-color:var(--accent);" onclick="document.getElementById('regionFilter').value='${reg}'; filterGrievanceTable();" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();document.getElementById('regionFilter').value='${reg}';filterGrievanceTable();}">
       <div style="font-size:0.8rem; font-weight:700; color:var(--text-muted);">${reg} 지역</div>
@@ -739,7 +1513,6 @@ function renderGrievanceTables(dataList) {
     </div>
   `).join('');
 
-  // 4) 필터링 및 테이블 렌더링
   const filteredData = activeList.filter(item => {
     const stNorm = normalizeGrievanceStatus(item.rawStatus);
     const catNorm = normalizeGrievanceCategory(item.category);
@@ -752,7 +1525,7 @@ function renderGrievanceTables(dataList) {
   });
 
   if (filteredData.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="7" style="text-align:center; padding:26px; color:#94a3b8;">조건에 해당하는 건의사항이 없습니다.</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="8" style="text-align:center; padding:26px; color:#94a3b8;">조건에 해당하는 건의사항이 없습니다.</td></tr>`;
   } else {
     tbody.innerHTML = filteredData.map((item, idx) => {
       const stNorm = normalizeGrievanceStatus(item.rawStatus);
@@ -770,6 +1543,7 @@ function renderGrievanceTables(dataList) {
       return `
         <tr>
           <td style="text-align:center; font-weight:700; color:var(--primary);">${idx + 1}</td>
+          <td style="text-align:center; font-weight:700; color:#64748b;">${item.year || 2026}</td>
           <td><span class="box-badge ${catBadgeClass}">${catNorm}</span></td>
           <td><b>${item.corpName}</b></td>
           <td>${item.location} <span style="font-size:0.75rem; color:#64748b;">(${item.region})</span></td>
@@ -811,19 +1585,26 @@ function handleExcelUpload(event) {
         return;
       }
 
+      const hasBiz = workbook.SheetNames.includes('사업현황');
       const parsedGrievances = parseGrievanceWorkbook(workbook);
       const hasIndustry = workbook.SheetNames.some(s => s.startsWith('산업_'));
-      if (parsedGrievances.length === 0 && !hasIndustry) {
-        alert('인식 가능한 시트(애로사항, 서식별_원문정리, 또는 산업_요약KPI 등)를 찾지 못했습니다.\ndata.xlsx 또는 기업애로 2026v6 양식 파일인지 확인해 주세요.');
+
+      if (!hasBiz && parsedGrievances.length === 0 && !hasIndustry) {
+        alert('인식 가능한 시트(사업현황, 애로사항, 서식별_원문정리, 또는 산업_요약KPI 등)를 찾지 못했습니다.\ndata.xlsx 또는 기업애로 2026v6 양식 파일인지 확인해 주세요.');
         return;
       }
 
+      if (hasBiz) {
+        parseBusinessSheet(workbook);
+        populateYearDropdowns();
+        renderAllDashboardViews();
+      }
       if (parsedGrievances.length > 0) {
         GRIEVANCE_DATA.length = 0;
         GRIEVANCE_DATA.push(...parsedGrievances);
       }
       parseIndustrySheets(workbook);
-      updateRegionSelect();
+      updateGrievanceFilters();
       renderGrievanceTables(GRIEVANCE_DATA);
       renderIndustryView();
       alert('업로드된 엑셀 파일로 현황판이 성공적으로 갱신되었습니다.');
@@ -839,6 +1620,7 @@ function clearGrievanceData() {
   const s = document.getElementById('grievanceSearch'); if (s) s.value = '';
   const c = document.getElementById('grievanceCatFilter'); if (c) c.value = 'all';
   const st = document.getElementById('statusFilter'); if (st) st.value = 'all';
+  const yr = document.getElementById('grievanceYearFilter'); if (yr) yr.value = 'all';
   fetchExcelData();
   alert('깃허브(서버) data.xlsx 원본 데이터로 복원되었습니다.');
 }
@@ -857,93 +1639,6 @@ function showManual(type) {
   document.getElementById('manual-detail-desc').innerHTML = isEhojo
     ? '세부사업계획 등록 ➔ 예산과목 배정 ➔ 지출품의 ➔ 지출원인행위 확정 ➔ 지급명령 및 계좌이체'
     : '보조사업 공모 및 신청 접수 ➔ 심의위원회 선정평가 ➔ 보조금 교부결정 통보 ➔ 집행 모니터링 ➔ 실적보고서 검사 및 정산반납 확정';
-}
-
-// ==========================================================================
-// 대시보드 차트 (예산 비중 & 재원 분담)
-// ==========================================================================
-function initCharts() {
-  if (donutChartInst) donutChartInst.destroy();
-  if (barChartInst) barChartInst.destroy();
-
-  let catBudgets = { 1: 0, 2: 0, 3: 0, 4: 0 };
-  let catCity = { 1: 0, 2: 0, 3: 0, 4: 0 };
-  let catProv = { 1: 0, 2: 0, 3: 0, 4: 0 };
-  let catNatFund = { 1: 0, 2: 0, 3: 0, 4: 0 };
-
-  PROJECTS_DATA.forEach(p => {
-    catBudgets[p.catId] += p.finance.total;
-    catCity[p.catId] += p.finance.city;
-    catProv[p.catId] += p.finance.prov;
-    catNatFund[p.catId] += (p.finance.nat + p.finance.fund);
-  });
-
-  const totalOverall = Object.values(catBudgets).reduce((a, b) => a + b, 0);
-  const chartDesc = document.getElementById('chart-donut-desc');
-  if (chartDesc) chartDesc.innerText = `총 ${(totalOverall / 100000).toFixed(2)}억원 기준`;
-
-  Chart.defaults.font.family = "'Pretendard', sans-serif";
-  Chart.defaults.color = "#334155";
-
-  const donutCtx = document.getElementById('categoryDonutChart');
-  if (donutCtx) {
-    donutChartInst = new Chart(donutCtx.getContext('2d'), {
-      type: 'doughnut',
-      data: {
-        labels: ['1. 기술지원', '2. 자금지원', '3. 판로개척', '4. 기업환경개선'],
-        datasets: [{
-          data: [catBudgets[1], catBudgets[2], catBudgets[3], catBudgets[4]],
-          backgroundColor: ['#003894', '#009fe3', '#00a760', '#ef7d00'],
-          borderWidth: 3,
-          borderColor: '#ffffff',
-          hoverOffset: 8
-        }]
-      },
-      options: {
-        responsive: true,
-        maintainAspectRatio: false,
-        plugins: {
-          legend: { position: 'bottom', labels: { boxWidth: 12, padding: 14, font: { size: 12, weight: 'bold' } } },
-          tooltip: {
-            callbacks: {
-              label: function(ctx) {
-                const val = ctx.raw;
-                const pct = totalOverall > 0 ? ((val / totalOverall) * 100).toFixed(1) : '0.0';
-                return ` ${ctx.label}: ${(val / 100000).toFixed(2)}억원 (${pct}%)`;
-              }
-            }
-          }
-        },
-        cutout: '65%'
-      }
-    });
-  }
-
-  const barCtx = document.getElementById('categoryBarChart');
-  if (barCtx) {
-    barChartInst = new Chart(barCtx.getContext('2d'), {
-      type: 'bar',
-      data: {
-        labels: ['기술지원', '자금지원', '판로개척', '기업환경개선'],
-        datasets: [
-          { label: '시비', data: [catCity[1] / 100000, catCity[2] / 100000, catCity[3] / 100000, catCity[4] / 100000], backgroundColor: '#003894', borderRadius: 5 },
-          { label: '도비', data: [catProv[1] / 100000, catProv[2] / 100000, catProv[3] / 100000, catProv[4] / 100000], backgroundColor: '#00a760', borderRadius: 5 },
-          { label: '국비/기금', data: [catNatFund[1] / 100000, catNatFund[2] / 100000, catNatFund[3] / 100000, catNatFund[4] / 100000], backgroundColor: '#ef7d00', borderRadius: 5 }
-        ]
-      },
-      options: {
-        responsive: true,
-        maintainAspectRatio: false,
-        scales: {
-          x: { stacked: true, grid: { display: false } },
-          y: { stacked: true, ticks: { callback: v => v + '억' } }
-        },
-        plugins: {
-          legend: { position: 'top', labels: { boxWidth: 12, font: { size: 12, weight: 'bold' } } }
-        }
-      }
-    });
-  }
 }
 
 // ==========================================================================

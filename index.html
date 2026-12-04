@@ -3,13 +3,13 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>2026년 남양주시 기업 지원시책 종합 대시보드</title>
+  <title>남양주시 기업 지원시책 종합 대시보드</title>
   <!-- Chart.js CDN -->
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
   <!-- SheetJS (xlsx) 라이브러리 -->
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
   <!-- 로컬 app.js 연결 -->
-  <script src="app.js?v=10" defer></script>
+  <script src="app.js?v=12" defer></script>
   <style>
     @import url('https://cdn.jsdelivr.net/gh/orioncactus/pretendard/dist/web/static/pretendard.css');
 
@@ -311,7 +311,7 @@
     }
     header {
       background: #ffffff;
-      padding: 14px 28px;
+      padding: 12px 24px;
       border-bottom: 1px solid var(--border);
       display: flex;
       justify-content: space-between;
@@ -319,9 +319,10 @@
       position: sticky;
       top: 0;
       z-index: 15;
-      gap: 14px;
+      gap: 12px;
     }
-    .header-left { display: flex; align-items: center; gap: 12px; min-width: 0; }
+    .header-left { display: flex; align-items: center; gap: 12px; min-width: 0; flex: 1; }
+    .header-right { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
     .menu-toggle {
       background: #f8fafc;
       border: 1px solid var(--border);
@@ -338,26 +339,45 @@
     .menu-toggle:hover { background: #e0f2fe; }
     .header-info { min-width: 0; }
     .header-info h2 {
-      font-size: 1.25rem;
+      font-size: 1.2rem;
       font-weight: 800;
       color: var(--primary);
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
     }
-    .header-info p { font-size: 0.82rem; color: var(--text-muted); margin-top: 3px; }
+    .header-info p { font-size: 0.8rem; color: var(--text-muted); margin-top: 2px; }
+
+    /* 우측 상단 연도/비교 드롭다운 */
+    .year-select-header {
+      padding: 7px 12px;
+      border: 2px solid var(--primary);
+      border-radius: 8px;
+      background: #f0f7ff;
+      color: var(--primary);
+      font-size: 0.84rem;
+      font-weight: 800;
+      cursor: pointer;
+      outline: none;
+      transition: all 0.2s;
+    }
+    .year-select-header:hover, .year-select-header:focus {
+      background: #e0f2fe;
+      box-shadow: 0 0 0 3px rgba(0, 159, 227, 0.18);
+    }
+
     .header-badge {
-      font-size: 0.8rem;
+      font-size: 0.78rem;
       background: #f0f7ff;
       color: var(--primary);
       border: 1px solid var(--primary-light);
-      padding: 6px 14px;
+      padding: 6px 12px;
       border-radius: 20px;
       font-weight: 700;
       white-space: nowrap;
     }
     .content-wrap {
-      padding: 22px 28px 44px;
+      padding: 20px 26px 44px;
       display: flex;
       flex-direction: column;
       gap: 18px;
@@ -376,29 +396,30 @@
       box-shadow: 0 4px 14px rgba(0, 56, 148, 0.15);
       flex-wrap: wrap;
     }
-    .banner-text h3 { font-size: 1.25rem; font-weight: 800; margin-bottom: 6px; line-height: 1.35; }
+    .banner-text h3 { font-size: 1.22rem; font-weight: 800; margin-bottom: 6px; line-height: 1.35; }
     .banner-text p { font-size: 0.86rem; opacity: 0.92; }
-    .banner-stats { display: flex; gap: 24px; text-align: right; flex-wrap: wrap; }
-    .banner-stat-val { font-size: 1.45rem; font-weight: 800; }
-    .banner-stat-lbl { font-size: 0.74rem; opacity: 0.86; margin-top: 2px; }
+    .banner-stats { display: flex; gap: 22px; text-align: right; flex-wrap: wrap; }
+    .banner-stat-val { font-size: 1.4rem; font-weight: 800; }
+    .banner-stat-sub { font-size: 0.78rem; font-weight: 700; margin-top: 2px; opacity: 0.95; }
+    .banner-stat-lbl { font-size: 0.73rem; opacity: 0.86; margin-top: 2px; }
 
     /* 필터 바 & 입력 */
     .filter-card {
       background: #ffffff;
-      padding: 14px 20px;
+      padding: 14px 18px;
       border-radius: 12px;
       border: 1px solid var(--border);
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 14px;
+      gap: 12px;
       flex-wrap: wrap;
     }
     .search-input, .search-select {
       padding: 8px 12px;
       border: 1px solid var(--border);
       border-radius: 8px;
-      font-size: 0.86rem;
+      font-size: 0.85rem;
       outline: none;
       background: #fff;
       color: var(--text);
@@ -429,6 +450,11 @@
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(min(100%, 125px), 1fr));
       gap: 10px;
+    }
+    .compare-two-col {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+      gap: 16px;
     }
 
     /* 공통 카드 */
@@ -465,6 +491,11 @@
     .badge-amber { background: #fef3c7; color: #b45309; }
     .badge-red { background: #fee2e2; color: #dc2626; }
     .badge-gray { background: #f1f5f9; color: #475569; }
+
+    /* 증감 텍스트 색상 */
+    .delta-up { color: #003894; font-weight: 800; }
+    .delta-down { color: #dc2626; font-weight: 800; }
+    .delta-same { color: #64748b; font-weight: 700; }
 
     /* 재원 개요 보드 */
     .finance-overview-grid {
@@ -539,10 +570,15 @@
       white-space: nowrap;
     }
     .btn-outline:hover { background: #f8fafc; }
+    .btn-xs {
+      padding: 5px 10px;
+      font-size: 0.78rem;
+      border-radius: 6px;
+    }
 
     /* 테이블 */
     .table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 8px; }
-    .custom-table { width: 100%; border-collapse: collapse; font-size: 0.85rem; background: #ffffff; }
+    .custom-table { width: 100%; border-collapse: collapse; font-size: 0.84rem; background: #ffffff; }
     .custom-table th {
       background: #f8fafc;
       padding: 10px 12px;
@@ -650,6 +686,9 @@
       color: var(--primary-light);
     }
 
+    @media (max-width: 960px) {
+      .header-badge { display: none; }
+    }
     @media (max-width: 768px) {
       aside {
         position: fixed;
@@ -663,9 +702,9 @@
       .sidebar-close-btn { display: inline-block; }
       .sidebar-search-wrap { display: block; }
       .desktop-only-filter { display: none !important; }
-      .header-badge { display: none; }
-      header { padding: 10px 14px; }
+      header { padding: 10px 12px; }
       .header-info p { display: none; }
+      .year-select-header { padding: 5px 8px; font-size: 0.78rem; max-width: 145px; }
       .content-wrap { padding: 14px 12px 36px; gap: 14px; }
       .summary-banner { padding: 16px 18px; }
       .banner-stats { width: 100%; justify-content: space-between; text-align: left; }
@@ -719,30 +758,30 @@
       <ul class="nav-list" id="nav-list-container">
         <div class="nav-section-title">종합 대시보드</div>
         <li id="nav-dashboard" role="button" tabindex="0" class="nav-item active" onclick="switchView('dashboard')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();switchView('dashboard');}">
-          <span>📊 2026 시책 총괄 대시보드</span>
+          <span id="sidebar-dash-label">📊 연도별 예산 비교</span>
           <span class="nav-badge" id="sidebar-total-budget" style="background:var(--primary-light); color:#fff;">0.00억</span>
         </li>
 
         <div class="nav-section-title" style="border-left: 3px solid #3b82f6; padding-left: 8px;">
-          <span>1. 기술지원</span>
+          <span id="sidebar-cat1-title">1. 기술지원</span>
           <span id="sidebar-cat1-budget" style="font-size:0.7rem; font-weight:700; color:#93c5fd; background:rgba(59,130,246,0.2); padding:2px 6px; border-radius:10px;">0억</span>
         </div>
         <div id="dynamic-nav-cat1" class="nav-sub-container"></div>
 
         <div class="nav-section-title" style="border-left: 3px solid #a855f7; padding-left: 8px;">
-          <span>2. 자금지원</span>
+          <span id="sidebar-cat2-title">2. 자금지원</span>
           <span id="sidebar-cat2-budget" style="font-size:0.7rem; font-weight:700; color:#d8b4fe; background:rgba(168,85,247,0.2); padding:2px 6px; border-radius:10px;">0억</span>
         </div>
         <div id="dynamic-nav-cat2" class="nav-sub-container"></div>
 
         <div class="nav-section-title" style="border-left: 3px solid #10b981; padding-left: 8px;">
-          <span>3. 판로개척</span>
+          <span id="sidebar-cat3-title">3. 판로개척</span>
           <span id="sidebar-cat3-budget" style="font-size:0.7rem; font-weight:700; color:#6ee7b7; background:rgba(16,185,129,0.2); padding:2px 6px; border-radius:10px;">0억</span>
         </div>
         <div id="dynamic-nav-cat3" class="nav-sub-container"></div>
 
         <div class="nav-section-title" style="border-left: 3px solid #f59e0b; padding-left: 8px;">
-          <span>4. 기업환경개선</span>
+          <span id="sidebar-cat4-title">4. 기업환경개선</span>
           <span id="sidebar-cat4-budget" style="font-size:0.7rem; font-weight:700; color:#fcd34d; background:rgba(245,158,11,0.2); padding:2px 6px; border-radius:10px;">0억</span>
         </div>
         <div id="dynamic-nav-cat4" class="nav-sub-container"></div>
@@ -771,134 +810,285 @@
         <div class="header-left">
           <button type="button" class="menu-toggle" onclick="toggleSidebar()" aria-label="메뉴 열기 및 닫기">☰</button>
           <div class="header-info">
-            <h2 id="view-title">2026년 남양주시 기업 지원시책 종합 대시보드</h2>
-            <p id="view-desc">기술지원·자금지원·판로개척·기업환경개선 4대 분야 기업지원사업 및 산업·애로 종합 현황</p>
+            <h2 id="view-title">남양주시 기업 지원시책 연도별 예산 비교</h2>
+            <p id="view-desc">직전연도 대비 당해연도 예산 증감·신규·일몰 현황 및 4대 분야 종합 분석</p>
           </div>
         </div>
-        <div>
+        <div class="header-right">
+          <select id="globalYearMode" class="year-select-header" aria-label="조회 연도 및 비교 모드 선택" onchange="handleGlobalYearModeChange(this.value)"></select>
           <span class="header-badge">남양주시청 지역경제과 (기업지원팀 · 기업SOS팀)</span>
         </div>
       </header>
 
       <div class="content-wrap">
 
-        <!-- 뷰 1: 종합 대시보드 -->
+        <!-- 뷰 1: 종합 대시보드 (비교 모드 + 단일 연도 모드) -->
         <div id="view-dashboard" class="view-panel">
-          <div class="summary-banner">
-            <div class="banner-text">
-              <h3>더 좋은 기업 환경, 더 강한 기업 경쟁력, 남양주 경제 대전환!</h3>
-              <p id="banner-total-count">2026년 남양주시 4대 분야 시책 예산액 편성 현황</p>
-            </div>
-            <div class="banner-stats">
-              <div>
-                <div class="banner-stat-val" id="banner-total-budget">0.00억원</div>
-                <div class="banner-stat-lbl">총 지원예산</div>
-              </div>
-              <div>
-                <div class="banner-stat-val" id="banner-city-budget">0.00억원</div>
-                <div class="banner-stat-lbl">시비·기금 재원</div>
-              </div>
-              <div>
-                <div class="banner-stat-val" id="banner-prov-budget">0.00억원</div>
-                <div class="banner-stat-lbl">도비 매칭액</div>
-              </div>
-            </div>
-          </div>
 
-          <div class="filter-card desktop-only-filter" style="margin-top:16px;">
-            <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
-              <span style="font-weight:700; font-size:0.9rem; color:var(--primary);">🔍 4대 분야별 사업 검색:</span>
-              <input type="text" id="dashboardSearch" class="search-input" aria-label="사업명 또는 내용 검색" placeholder="사업명, 수행기관, 지원내용 검색..." oninput="filterDashboard()">
-              <select id="categoryFilter" class="search-select" aria-label="지원 분야 필터" onchange="filterDashboard()">
-                <option value="all">전체 분야 보기</option>
-                <option value="기술지원">1. 기술지원</option>
-                <option value="자금지원">2. 자금지원</option>
-                <option value="판로개척">3. 판로개척</option>
-                <option value="기업환경개선">4. 기업환경개선</option>
-              </select>
-            </div>
-            <span id="searchResultCount" style="font-size:0.85rem; font-weight:700; color:var(--text-muted);">총 0개 사업</span>
-          </div>
-
-          <div id="searchableCardsGrid" class="cards-flow" style="margin-top:16px;"></div>
-
-          <div style="margin-top:22px;">
-            <h3 class="section-heading">📊 2026년 기업지원시책 분야별 예산 및 재원 배분 시각화</h3>
-            <div class="chart-grid">
-              <div class="chart-card">
-                <div class="chart-header">
-                  <span style="color:var(--primary);">📌 4대 분야별 예산 비중 (도넛 차트)</span>
-                  <span style="font-size:0.78rem; color:var(--text-muted);" id="chart-donut-desc">총 0.00억원</span>
+          <!-- 1-A. 연도별 예산 비교 모드 (로그인 후 첫 화면) -->
+          <div id="dashboard-compare-panel">
+            <div class="summary-banner">
+              <div class="banner-text">
+                <h3 id="compare-banner-title">2026 vs 2027 기업 지원시책 예산 비교</h3>
+                <p id="compare-banner-desc">전년 대비 예산 증감액 및 4대 분야별 변동 현황을 한눈에 확인합니다.</p>
+              </div>
+              <div class="banner-stats">
+                <div>
+                  <div class="banner-stat-val" id="cmp-curr-total">0.00억원</div>
+                  <div class="banner-stat-sub" id="cmp-total-delta">전년 대비 -</div>
+                  <div class="banner-stat-lbl" id="cmp-curr-label">당해연도 총 지원예산</div>
                 </div>
-                <div class="chart-container"><canvas id="categoryDonutChart" role="img" aria-label="분야별 예산 비중 도넛 차트"></canvas></div>
-              </div>
-              <div class="chart-card">
-                <div class="chart-header">
-                  <span style="color:var(--primary);">📊 분야별 재원 분담 구성 (누적 막대 차트)</span>
-                  <span style="font-size:0.78rem; color:var(--text-muted);">단위: 억원</span>
+                <div>
+                  <div class="banner-stat-val" id="cmp-curr-city">0.00억원</div>
+                  <div class="banner-stat-sub" id="cmp-city-delta">전년 대비 -</div>
+                  <div class="banner-stat-lbl">시비·기금 재원</div>
                 </div>
-                <div class="chart-container"><canvas id="categoryBarChart" role="img" aria-label="분야별 시비, 도비, 국비 재원 분담 현황 막대 차트"></canvas></div>
+                <div>
+                  <div class="banner-stat-val" id="cmp-curr-prov">0.00억원</div>
+                  <div class="banner-stat-sub" id="cmp-prov-delta">전년 대비 -</div>
+                  <div class="banner-stat-lbl">도비 매칭액</div>
+                </div>
+              </div>
+            </div>
+
+            <!-- 변동 상태 요약 카드 (클릭 필터링) -->
+            <div id="compare-status-summary" class="stat-grid" style="margin-top:14px;"></div>
+
+            <!-- 비교 차트 2종 -->
+            <div style="margin-top:16px;">
+              <h3 class="section-heading" id="compare-chart-heading">📊 연도별 분야·재원 예산 비교 시각화</h3>
+              <div class="chart-grid">
+                <div class="chart-card">
+                  <div class="chart-header">
+                    <span style="color:var(--primary);">📌 4대 분야별 예산 비교</span>
+                    <span style="font-size:0.78rem; color:var(--text-muted);">단위: 억원</span>
+                  </div>
+                  <div class="chart-container"><canvas id="compareCatBarChart" role="img" aria-label="4대 분야별 직전연도와 당해연도 예산 비교 막대 차트"></canvas></div>
+                </div>
+                <div class="chart-card">
+                  <div class="chart-header">
+                    <span style="color:var(--primary);">📈 재원별 분담 비교 (시비·도비·국비/기금)</span>
+                    <span style="font-size:0.78rem; color:var(--text-muted);">단위: 억원</span>
+                  </div>
+                  <div class="chart-container"><canvas id="compareSourceBarChart" role="img" aria-label="재원별 직전연도와 당해연도 예산 비교 막대 차트"></canvas></div>
+                </div>
+              </div>
+            </div>
+
+            <!-- 사업별 변동 현황 통합표 -->
+            <div class="doc-viewer-card" style="padding:18px; margin-top:16px;">
+              <div style="margin-bottom:14px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+                <h4 style="color:var(--primary); font-weight:800; font-size:0.96rem;">📋 사업별 예산 변동 현황 통합표</h4>
+                <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                  <input type="text" id="compareSearch" class="search-input" aria-label="비교표 사업명 검색" style="padding:6px 10px; font-size:0.84rem;" placeholder="사업명·수행기관 검색..." oninput="renderCompareTable()">
+                  <select id="compareCatFilter" class="search-select" aria-label="비교표 분야 필터" style="padding:6px 10px; font-size:0.84rem;" onchange="renderCompareTable()">
+                    <option value="all">전체 분야</option>
+                    <option value="기술지원">1. 기술지원</option>
+                    <option value="자금지원">2. 자금지원</option>
+                    <option value="판로개척">3. 판로개척</option>
+                    <option value="기업환경개선">4. 기업환경개선</option>
+                  </select>
+                  <select id="compareStatusFilter" class="search-select" aria-label="비교표 변동구분 필터" style="padding:6px 10px; font-size:0.84rem;" onchange="renderCompareTable()">
+                    <option value="all">전체 변동</option>
+                    <option value="신규">신규</option>
+                    <option value="증액">증액</option>
+                    <option value="감액">감액</option>
+                    <option value="동결">동결</option>
+                    <option value="일몰">일몰</option>
+                  </select>
+                  <span id="compareResultCount" style="font-size:0.83rem; color:#475569; font-weight:700;">총 0개</span>
+                </div>
+              </div>
+              <div class="table-wrap">
+                <table class="custom-table">
+                  <thead>
+                    <tr>
+                      <th style="width:105px;">분야</th>
+                      <th class="sticky-col" style="min-width:170px;">사업명</th>
+                      <th id="cmp-th-prev" style="text-align:right; width:115px;">직전연도</th>
+                      <th id="cmp-th-curr" style="text-align:right; width:115px;">당해연도</th>
+                      <th style="text-align:right; width:115px;">증감액(천원)</th>
+                      <th style="text-align:right; width:85px;">증감률</th>
+                      <th style="text-align:center; width:75px;">구분</th>
+                      <th style="text-align:center; width:95px;">상세</th>
+                    </tr>
+                  </thead>
+                  <tbody id="compare-tbody"></tbody>
+                </table>
               </div>
             </div>
           </div>
+
+          <!-- 1-B. 단일 연도 현황 모드 -->
+          <div id="dashboard-single-panel" class="hidden">
+            <div class="summary-banner">
+              <div class="banner-text">
+                <h3>더 좋은 기업 환경, 더 강한 기업 경쟁력, 남양주 경제 대전환!</h3>
+                <p id="banner-total-count">남양주시 4대 분야 시책 예산액 편성 현황</p>
+              </div>
+              <div class="banner-stats">
+                <div>
+                  <div class="banner-stat-val" id="banner-total-budget">0.00억원</div>
+                  <div class="banner-stat-lbl">총 지원예산</div>
+                </div>
+                <div>
+                  <div class="banner-stat-val" id="banner-city-budget">0.00억원</div>
+                  <div class="banner-stat-lbl">시비·기금 재원</div>
+                </div>
+                <div>
+                  <div class="banner-stat-val" id="banner-prov-budget">0.00억원</div>
+                  <div class="banner-stat-lbl">도비 매칭액</div>
+                </div>
+              </div>
+            </div>
+
+            <div class="filter-card desktop-only-filter" style="margin-top:16px;">
+              <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                <span style="font-weight:700; font-size:0.9rem; color:var(--primary);">🔍 4대 분야별 사업 검색:</span>
+                <input type="text" id="dashboardSearch" class="search-input" aria-label="사업명 또는 내용 검색" placeholder="사업명, 수행기관, 지원내용 검색..." oninput="filterDashboard()">
+                <select id="categoryFilter" class="search-select" aria-label="지원 분야 필터" onchange="filterDashboard()">
+                  <option value="all">전체 분야 보기</option>
+                  <option value="기술지원">1. 기술지원</option>
+                  <option value="자금지원">2. 자금지원</option>
+                  <option value="판로개척">3. 판로개척</option>
+                  <option value="기업환경개선">4. 기업환경개선</option>
+                </select>
+              </div>
+              <span id="searchResultCount" style="font-size:0.85rem; font-weight:700; color:var(--text-muted);">총 0개 사업</span>
+            </div>
+
+            <div id="searchableCardsGrid" class="cards-flow" style="margin-top:16px;"></div>
+
+            <div style="margin-top:22px;">
+              <h3 class="section-heading" id="single-chart-heading">📊 기업지원시책 분야별 예산 및 재원 배분 시각화</h3>
+              <div class="chart-grid">
+                <div class="chart-card">
+                  <div class="chart-header">
+                    <span style="color:var(--primary);">📌 4대 분야별 예산 비중 (도넛 차트)</span>
+                    <span style="font-size:0.78rem; color:var(--text-muted);" id="chart-donut-desc">총 0.00억원</span>
+                  </div>
+                  <div class="chart-container"><canvas id="categoryDonutChart" role="img" aria-label="분야별 예산 비중 도넛 차트"></canvas></div>
+                </div>
+                <div class="chart-card">
+                  <div class="chart-header">
+                    <span style="color:var(--primary);">📊 분야별 재원 분담 구성 (누적 막대 차트)</span>
+                    <span style="font-size:0.78rem; color:var(--text-muted);">단위: 억원</span>
+                  </div>
+                  <div class="chart-container"><canvas id="categoryBarChart" role="img" aria-label="분야별 시비, 도비, 국비 재원 분담 현황 막대 차트"></canvas></div>
+                </div>
+              </div>
+            </div>
+          </div>
+
         </div>
 
-        <!-- 뷰 2: 개별 사업 상세 화면 -->
+        <!-- 뷰 2: 개별 사업 상세 화면 (연도별 비교 드롭다운 포함) -->
         <div id="view-project-detail" class="view-panel hidden">
           <div class="filter-card">
-            <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+            <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap; flex:1; min-width:200px;">
+              <button type="button" class="btn-outline btn-xs" onclick="switchView('dashboard')">← 목록</button>
               <span style="font-weight:800; font-size:0.9rem; color:var(--primary);">사업 개요:</span>
-              <span id="detail-proj-desc" style="font-weight:600; font-size:0.9rem;">-</span>
+              <span id="detail-proj-desc" style="font-weight:600; font-size:0.88rem;">-</span>
             </div>
-            <div><span class="box-badge badge-blue" id="detail-proj-agency">-</span></div>
-          </div>
-
-          <div class="finance-overview-grid" style="margin-top:14px;">
-            <div class="finance-item">
-              <div class="finance-label">총 사업비</div>
-              <div class="finance-val" id="fin-total">-</div>
-            </div>
-            <div class="finance-item">
-              <div class="finance-label">시비 (남양주시)</div>
-              <div class="finance-val" id="fin-city" style="color:var(--primary);">-</div>
-            </div>
-            <div class="finance-item">
-              <div class="finance-label">도비 (경기도)</div>
-              <div class="finance-val" id="fin-prov" style="color:var(--accent);">-</div>
-            </div>
-            <div class="finance-item">
-              <div class="finance-label">국비 (정부)</div>
-              <div class="finance-val" id="fin-nat" style="color:#d97706;">-</div>
-            </div>
-            <div class="finance-item">
-              <div class="finance-label">매칭 방식</div>
-              <div class="finance-val" id="fin-matching" style="font-size:0.86rem; color:var(--text);">-</div>
-            </div>
-            <div class="finance-item">
-              <div class="finance-label">수행 기관</div>
-              <div class="finance-val" id="fin-exec" style="font-size:0.86rem; color:var(--text);">-</div>
+            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+              <select id="detailYearMode" class="year-select-header" aria-label="개별 사업 조회 연도 및 비교 선택" onchange="handleDetailYearModeChange(this.value)"></select>
+              <span class="box-badge badge-blue" id="detail-proj-agency">-</span>
             </div>
           </div>
 
-          <div class="doc-viewer-card" style="margin-top:16px;">
-            <div class="tab-header">
-              <button type="button" class="tab-btn active" id="tab-btn-plan" onclick="switchDetailTab('plan')">📋 추진계획 및 세부내용</button>
-              <button type="button" class="tab-btn" id="tab-btn-history" onclick="switchDetailTab('history')">📜 신청방법 및 문의처 안내</button>
-            </div>
-            <div style="padding:18px;">
-              <div id="detail-tab-plan" class="cards-flow"></div>
-              <div id="detail-tab-history" class="hidden">
-                <div id="detail-history-custom"></div>
+          <!-- 2-A. 개별 사업 연도 비교 패널 -->
+          <div id="detail-compare-panel" class="hidden" style="margin-top:14px;">
+            <div class="chart-grid">
+              <div class="doc-viewer-card" style="padding:18px;">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; gap:8px;">
+                  <h4 style="color:var(--primary); font-weight:800; font-size:0.95rem;">💰 연도별 재원 구성 비교표 (단위: 천원)</h4>
+                  <span id="detail-cmp-status-badge" class="box-badge badge-blue">-</span>
+                </div>
+                <div class="table-wrap">
+                  <table class="custom-table" style="text-align:right;">
+                    <thead>
+                      <tr>
+                        <th style="text-align:left;">재원 항목</th>
+                        <th id="detail-cmp-th-prev" style="text-align:right;">직전연도</th>
+                        <th id="detail-cmp-th-curr" style="text-align:right;">당해연도</th>
+                        <th style="text-align:right;">증감액</th>
+                        <th style="text-align:right;">증감률</th>
+                      </tr>
+                    </thead>
+                    <tbody id="detail-cmp-finance-tbody"></tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div class="chart-card">
+                <div class="chart-header">
+                  <span style="color:var(--primary);">📊 사업 재원 연도 비교 차트</span>
+                  <span style="font-size:0.78rem; color:var(--text-muted);">단위: 천원</span>
+                </div>
+                <div class="chart-container"><canvas id="detailCompareChart" role="img" aria-label="개별 사업의 직전연도와 당해연도 재원 비교 막대 차트"></canvas></div>
               </div>
             </div>
+
+            <div class="doc-viewer-card" style="padding:18px; margin-top:16px;">
+              <h4 style="color:var(--primary); font-weight:800; font-size:0.95rem; margin-bottom:12px;">📋 연도별 추진계획 및 세부내용 비교</h4>
+              <div id="detail-cmp-plans" class="compare-two-col"></div>
+            </div>
+
+            <div class="doc-viewer-card" style="padding:18px; margin-top:16px;">
+              <h4 style="color:var(--primary); font-weight:800; font-size:0.95rem; margin-bottom:12px;">📜 신청방법·문의처 및 핵심 문서 비교</h4>
+              <div id="detail-cmp-meta" class="compare-two-col"></div>
+            </div>
           </div>
 
-          <div class="doc-viewer-card" style="margin-top:16px;">
-            <div class="tab-header" style="justify-content:space-between; align-items:center; padding:12px 18px;">
-              <span style="font-weight:800; color:var(--primary); font-size:0.94rem;">📎 핵심 문서 다운로드 (GitHub 연동)</span>
-              <span style="font-size:0.78rem; color:var(--text-muted);">data.xlsx 파일명 기준 서버 다운로드</span>
+          <!-- 2-B. 개별 사업 단일 연도 패널 -->
+          <div id="detail-single-panel" style="margin-top:14px;">
+            <div class="finance-overview-grid">
+              <div class="finance-item">
+                <div class="finance-label">총 사업비</div>
+                <div class="finance-val" id="fin-total">-</div>
+              </div>
+              <div class="finance-item">
+                <div class="finance-label">시비 (남양주시)</div>
+                <div class="finance-val" id="fin-city" style="color:var(--primary);">-</div>
+              </div>
+              <div class="finance-item">
+                <div class="finance-label">도비 (경기도)</div>
+                <div class="finance-val" id="fin-prov" style="color:var(--accent);">-</div>
+              </div>
+              <div class="finance-item">
+                <div class="finance-label">국비 (정부)</div>
+                <div class="finance-val" id="fin-nat" style="color:#d97706;">-</div>
+              </div>
+              <div class="finance-item">
+                <div class="finance-label">매칭 방식</div>
+                <div class="finance-val" id="fin-matching" style="font-size:0.86rem; color:var(--text);">-</div>
+              </div>
+              <div class="finance-item">
+                <div class="finance-label">수행 기관</div>
+                <div class="finance-val" id="fin-exec" style="font-size:0.86rem; color:var(--text);">-</div>
+              </div>
             </div>
-            <div style="padding:18px;" id="detail-attachments-container"></div>
+
+            <div class="doc-viewer-card" style="margin-top:16px;">
+              <div class="tab-header">
+                <button type="button" class="tab-btn active" id="tab-btn-plan" onclick="switchDetailTab('plan')">📋 추진계획 및 세부내용</button>
+                <button type="button" class="tab-btn" id="tab-btn-history" onclick="switchDetailTab('history')">📜 신청방법 및 문의처 안내</button>
+              </div>
+              <div style="padding:18px;">
+                <div id="detail-tab-plan" class="cards-flow"></div>
+                <div id="detail-tab-history" class="hidden">
+                  <div id="detail-history-custom"></div>
+                </div>
+              </div>
+            </div>
+
+            <div class="doc-viewer-card" style="margin-top:16px;">
+              <div class="tab-header" style="justify-content:space-between; align-items:center; padding:12px 18px;">
+                <span style="font-weight:800; color:var(--primary); font-size:0.94rem;">📎 핵심 문서 다운로드 (GitHub 연동)</span>
+                <span style="font-size:0.78rem; color:var(--text-muted);">data.xlsx 파일명 기준 서버 다운로드</span>
+              </div>
+              <div style="padding:18px;" id="detail-attachments-container"></div>
+            </div>
           </div>
         </div>
 
@@ -926,7 +1116,6 @@
             </div>
 
             <div style="padding:18px;">
-              <!-- 탭 1: 시계열 추이 -->
               <div id="ind-tab-timeseries">
                 <div class="chart-grid">
                   <div class="chart-card">
@@ -940,7 +1129,6 @@
                 </div>
               </div>
 
-              <!-- 탭 2: 읍면동별 현황 -->
               <div id="ind-tab-regions" class="hidden">
                 <div class="chart-card" style="margin-bottom:16px;">
                   <div class="chart-header">
@@ -985,7 +1173,6 @@
                 </div>
               </div>
 
-              <!-- 탭 3: 핵심업종 및 5개 시군 비교 -->
               <div id="ind-tab-comparison" class="hidden">
                 <div class="chart-grid" style="margin-bottom:16px;">
                   <div class="chart-card">
@@ -1023,7 +1210,6 @@
                 </div>
               </div>
 
-              <!-- 탭 4: 종합진단 및 4대 정책방향 -->
               <div id="ind-tab-policy" class="hidden">
                 <div class="cards-flow">
                   <div class="content-box" style="border-top:4px solid var(--primary);">
@@ -1048,7 +1234,7 @@
           </div>
         </div>
 
-        <!-- 뷰 4: 기업애로사항 접수·관리 (Forum-nyj-v4 + 2026v6 양식 통합) -->
+        <!-- 뷰 4: 기업애로사항 접수·관리 (2026v6 양식 + 연도 필터) -->
         <div id="view-grievance" class="view-panel hidden">
           <div class="filter-card">
             <div>
@@ -1084,6 +1270,9 @@
             <div style="margin-bottom:14px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
               <h4 style="color:var(--primary); font-weight:800;">📋 기업애로 및 건의사항 통합 조회표</h4>
               <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                <select id="grievanceYearFilter" class="search-select" aria-label="기업애로 접수연도 필터" style="padding:6px 10px; font-size:0.84rem;" onchange="filterGrievanceTable()">
+                  <option value="all">전체 연도</option>
+                </select>
                 <input type="text" id="grievanceSearch" class="search-input" aria-label="기업애로 키워드 검색" style="padding:6px 10px; font-size:0.84rem;" placeholder="단체·기업명, 위치, 건의내용 검색..." oninput="filterGrievanceTable()">
                 <select id="grievanceCatFilter" class="search-select" aria-label="기업애로 구분 필터" style="padding:6px 10px; font-size:0.84rem;" onchange="filterGrievanceTable()">
                   <option value="all">전체 구분 보기</option>
@@ -1110,6 +1299,7 @@
                 <thead>
                   <tr>
                     <th style="width:55px; text-align:center;">연번</th>
+                    <th style="width:65px; text-align:center;">연도</th>
                     <th style="width:170px;">구분</th>
                     <th style="width:155px;">단체 / 기업명</th>
                     <th style="width:185px;">위치(지역)</th>
